@@ -1,0 +1,79 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="page-head"><div><p class="eyebrow">Files</p><h1>Inventory</h1><p>{% if shared %}Browse and search indexed files in this workspace.{% else %}Find files across your providers and copy or move them to a connected destination.{% endif %}</p></div></section>
+<form id="inventory-filters" class="filters card" method="get" action="{{ view_root }}/inventory" autocomplete="off">
+  <input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="order" value="{{ order }}">
+  {% if path %}<input type="hidden" name="path" value="{{ path }}">{% endif %}
+  <label class="search-field">Search <input type="search" name="q" value="{{ q }}" placeholder="Search files"></label>
+  <label>Provider <select name="provider"><option value="">All providers</option>{% for key, label in providers.items() %}<option value="{{ key }}"{% if provider == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label>Type <select name="kind"><option value="">All types</option><option value="media"{% if kind == 'media' %} selected{% endif %}>Photos and videos</option><option value="other"{% if kind == 'other' %} selected{% endif %}>Other files</option></select></label>
+  <label>Copies <select name="copies"><option value="">All items</option><option value="duplicates"{% if copies == 'duplicates' %} selected{% endif %}>Duplicates only</option><option value="unique"{% if copies == 'unique' %} selected{% endif %}>Unique only</option></select></label>
+  <div class="filter-actions"><button class="primary">Apply filters</button><a href="{{ view_root }}/inventory">Reset filters</a></div>
+</form>
+{% if provider or breadcrumbs %}
+<nav class="breadcrumbs" aria-label="Folder path">
+  <a href="{{ view_root }}/inventory">All providers</a>
+  {% if provider %}<span aria-hidden="true">/</span>{% if breadcrumbs %}<a href="{{ provider_root }}">{{ providers[provider] }}</a>{% else %}<span aria-current="page">{{ providers[provider] }}</span>{% endif %}{% endif %}
+  {% for name, href in breadcrumbs %}<span aria-hidden="true">/</span>{% if loop.last %}<span aria-current="page">{{ name }}</span>{% else %}<a href="{{ href }}">{{ name }}</a>{% endif %}{% endfor %}
+</nav>
+{% endif %}
+<div class="section-head"><h2>{{ total }} {{ 'item' if total == 1 else 'items' }}</h2></div>
+{% if rows %}
+{% if targets|length > 1 %}
+<form id="bulk-transfer" class="card bulk-transfer" action="/transfer" method="post">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ transfer_token }}"><input type="hidden" name="return_query" value="{{ filters }}&amp;page={{ page }}">
+  {% if folder_transfer_available %}<input type="hidden" name="provider" value="{{ provider }}"><input type="hidden" name="folder_version" value="{{ folder_version }}">{% endif %}
+  <div><label class="confirm"><input type="checkbox" id="select-visible"> Select all visible files</label>{% if folder_transfer_available %}<label class="confirm"><input type="checkbox" id="transfer-folder" name="folder" value="{{ path }}"> Transfer this folder (all indexed files in it)</label>{% endif %}</div>
+  <label>Destination <select name="destination" required><option value="">Choose provider</option>{% for key in targets %}<option value="{{ key }}" data-name="{{ providers[key] }}"{% if key not in folder_destinations %} data-folder-blocked{% endif %}>{{ providers[key] }}</option>{% endfor %}</select></label>
+  <label class="confirm"><input type="checkbox" name="confirm" value="yes"> Confirm source removal for move</label>
+  <div class="actions"><button class="primary" name="operation" value="Copy">Copy files</button><button name="operation" value="Move">Move files</button></div>
+  {% if folder_transfer_available %}<small>Transfers place files in the destination root; folders are not recreated.</small>
+  {% elif path and provider == 'drive' and not demo %}<small>Select files individually. Drive folders can have the same name.</small>{% endif %}
+  <p class="transfer-message" role="status" hidden></p>
+</form>
+{% endif %}
+<nav class="mobile-sort" aria-label="Sort inventory">{% for key, label in columns.items() %}<a href="?{{ sort_links[key] }}"{% if sort == key %} aria-current="true"{% endif %}>{{ label }} {{ ('↑' if order == 'asc' else '↓') if sort == key else '↕' }}</a>{% endfor %}</nav>
+<div class="table-wrap card stacked-table">
+<table role="table" aria-label="Inventory items">
+  <thead role="rowgroup"><tr role="row">
+    {% for key, label in columns.items() %}
+    <th scope="col"{% if sort == key %} aria-sort="{{ 'ascending' if order == 'asc' else 'descending' }}"{% endif %}><a href="?{{ sort_links[key] }}">{{ label }} <span aria-hidden="true">{{ ('↑' if order == 'asc' else '↓') if sort == key else '↕' }}</span></a></th>
+    {% endfor %}
+    <th scope="col">Copies</th>{% if not shared %}<th scope="col">Actions</th>{% endif %}
+  </tr></thead>
+  <tbody role="rowgroup">
+  {% for row in rows %}
+    <tr role="row">
+      <td role="cell" class="file-cell">
+        <span class="file-name">{% if row.destinations %}<input type="checkbox" name="selection" value="{{ row.selection }}" data-destinations="{{ row.destinations|join(' ') }}" form="bulk-transfer" aria-label="Select {{ row.name }} from {{ providers[row.provider] }}">{% endif %}<strong>{{ row.name }}</strong></span>
+        {% if row.folders %}<small class="file-path">{% for name, href in row.folders %}<a href="{{ href }}">{{ name }}/</a>{% endfor %}<span>{{ row.name }}</span></small>{% endif %}
+      </td>
+      <td role="cell"><span class="mobile-label">Provider</span><span class="badge">{{ providers[row.provider] }}</span></td>
+      <td role="cell"><span class="mobile-label">Size</span>{{ row.size|bytes }}</td><td role="cell"><span class="mobile-label">Modified</span>{{ row.modified[:10] or '—' }}</td>
+      <td role="cell"><span class="mobile-label">Copies</span>{% if row.match %}
+        {% set badge = (row.match.rows|length ~ ' copies') if row.match.exact else 'Possible match' %}
+        {% if shared %}<span class="badge">{{ badge }}</span>{% else %}<a class="badge {{ 'good' if row.match.exact else 'warning' }}" href="/duplicates#{{ row.match.key }}">{{ badge }}</a>{% endif %}
+      {% else %}<span class="badge">Unique</span>{% endif %}</td>
+      {% if not shared %}
+      <td role="cell" class="transfer-cell"><span class="mobile-label">Actions</span>{% if row.destinations %}
+        <details><summary>Transfer</summary>
+          <form class="transfer" method="post" action="/transfer">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="provider" value="{{ row.provider }}"><input type="hidden" name="id" value="{{ row.id }}"><input type="hidden" name="revision" value="{{ row.version }}"><input type="hidden" name="token" value="{{ transfer_token }}"><input type="hidden" name="return_query" value="{{ filters }}&amp;page={{ page }}">
+            <label>Destination <select name="destination" required><option value="">Choose provider</option>{% for key in targets if key != row.provider %}<option value="{{ key }}"{% if key not in row.destinations %} disabled{% endif %}>{{ providers[key] }}{% if key == 'photos' and key not in row.destinations %} (photos and videos only){% endif %}</option>{% endfor %}</select></label>
+            {% if demo or row.provider != 'photos' %}<label class="confirm"><input type="checkbox" name="confirm" value="yes"> Confirm source removal for move</label>{% endif %}
+            <div class="actions"><button class="primary" name="operation" value="Copy">Copy</button>{% if demo or row.provider != 'photos' %}<button name="operation" value="Move">Move</button>{% endif %}<button type="button" class="cancel-transfer">Cancel</button></div>
+            <p class="transfer-message" role="status" hidden></p>
+          </form>
+        </details>
+      {% elif row.size is not none and row.size > max_bytes %}<small>Too large to transfer (over {{ max_bytes // 1048576 }} MiB)</small>
+      {% elif not row.readable %}<small>{{ row.unreadable_reason or 'Inventory only' }}</small>{% else %}—{% endif %}</td>
+      {% endif %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if page > 1 or more %}<div class="pagination">{% if page > 1 %}<a class="button" href="?{{ filters }}&amp;page={{ page - 1 }}">Previous</a>{% endif %}<span>Page {{ page }}</span>{% if more %}<a class="button" href="?{{ filters }}&amp;page={{ page + 1 }}">Next</a>{% endif %}</div>{% endif %}
+{% else %}<div class="empty card">No matching files. Try different filters or scan a provider.</div>{% endif %}
+<script src="/static/inventory.js" defer></script>
+{% endblock %}

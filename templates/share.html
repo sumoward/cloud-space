@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="page-head"><div><p class="eyebrow">Workspace</p><h1>Share</h1><p>Create a read-only link to your live Overview, Inventory and Canonical photos. Anyone with the link can see those views until you revoke it.</p></div></section>
+{% if not protected %}<p class="notice">Owner sign-in is off. This is safe for a private demo, but set CLOUDSPACE_PASSWORD before sharing a reachable workspace.</p>{% endif %}
+<form method="post" action="/share" class="card share-create">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Label (optional) <input name="label" maxlength="100" placeholder="e.g. Family photo review"></label>
+  <button class="primary">Create read-only link</button>
+</form>
+<div class="section-head"><h2>Share links</h2></div>
+{% for link in links %}
+<article class="card share-link">
+  <h3>{{ link.label or 'Read-only link' }}</h3>
+  <p>Overview, Inventory and Canonical photos</p>
+  <small>Created {{ link.created }} UTC · Last used {% if link.last_used %}{{ link.last_used }} UTC{% else %}never{% endif %}</small>
+  {% if link.revoked %}<small>Revoked {{ link.revoked }} UTC</small>
+  {% else %}
+  <label>Share URL <input value="{{ origin }}/share/{{ link.token }}" readonly></label>
+  <div class="actions"><a class="button" href="/share/{{ link.token }}">Open read-only view</a><form method="post" action="/shares/{{ link.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Revoke</button></form></div>
+  {% endif %}
+</article>
+{% else %}<p class="empty card">No links created yet.</p>{% endfor %}
+{% endblock %}

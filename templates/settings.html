@@ -1,0 +1,39 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="page-head"><div><p class="eyebrow">Workspace</p><h1>Settings</h1><p>Connect and scan the providers you want to manage here.</p></div></section>
+{% if demo %}<p class="notice">You’re using sample data. To connect real accounts, set up the credentials below, use a separate <code>CLOUDSPACE_DATA_DIR</code>, and restart Cloud Space.</p>{% endif %}
+<div class="grid providers">
+{% for key, label in providers.items() %}
+<article class="card provider-card">
+  <div class="card-head"><span class="mark {{ key }}" aria-hidden="true">{{ {'drive':'△', 'photos':'✿', 'dropbox':'❖', 'local':'▱'}[key] }}</span><span class="badge">{{ states[key] }}</span></div>
+  <h3>{{ label }}</h3>
+  {% if key == 'photos' and not demo %}<p>Scan app-created media or use Google’s picker to import selected items into Local folder.</p>{% endif %}
+  {% if key in scans %}<small>Scanned {{ scans[key] }} UTC</small>{% endif %}
+  {% if key in callbacks and states[key] != 'Connected' %}
+    <details class="provider-setup" {% if states[key] in ['Demo', 'Not configured'] %}open{% endif %}>
+      <summary>Set up {{ label }}</summary>
+      {% if key == 'dropbox' %}<p>Create a scoped Dropbox app. Set <code>DROPBOX_APP_KEY</code> and <code>DROPBOX_APP_SECRET</code>.</p>
+      {% else %}<p>Create a Google Web OAuth client. Set <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code>.</p>
+      {% if key == 'drive' %}<p>Enable the Google Drive API.</p>{% else %}<p>Enable the Photos Library and Photos Picker APIs.</p>{% endif %}
+      {% endif %}
+      <p>Set <code>CLOUDSPACE_PASSWORD</code> for owner sign-in. Register this redirect URI:</p>
+      <code>{{ callbacks[key] }}</code>
+    </details>
+  {% endif %}
+  <div class="actions">
+    {% if states[key] in ['Demo', 'Connected', 'Local'] %}
+      {% include 'scan_form.html' %}
+    {% endif %}
+    {% if key in oauth %}
+      <form method="post" action="/oauth/{{ key }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="primary">{{ 'Reconnect' if states[key] == 'Connected' else 'Connect' }}</button></form>
+    {% elif states[key] == 'Not configured' %}<small>Server setup required.</small>{% endif %}
+    {% if key == 'photos' and states[key] == 'Connected' %}
+      <form method="post" action="/picker/start"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Choose photos</button></form>
+      {% if picker %}<form method="post" action="/picker/import"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Import selection</button></form>{% endif %}
+    {% endif %}
+  </div>
+</article>
+{% endfor %}
+</div>
+<script src="/static/scans.js" defer></script>
+{% endblock %}

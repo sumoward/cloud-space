@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="page-head"><div><p class="eyebrow">Activity</p><h1>Jobs</h1><p>Track scans, copies, moves and photo imports.</p></div><a class="button" href="/jobs">Refresh</a></section>
+{% if active %}<div class="notice">Work is in progress. Refresh to see the latest result.</div>{% endif %}
+{% if jobs %}
+<div class="table-wrap card stacked-table"><table role="table" aria-label="Jobs"><thead role="rowgroup"><tr role="row"><th scope="col">Operation</th><th scope="col">Location</th><th scope="col">Status</th><th scope="col">Result</th></tr></thead><tbody role="rowgroup">
+{% for job in jobs %}
+<tr role="row"><td role="cell" class="file-cell"><strong>{{ job.operation }} · {{ job.name }}</strong><small>{{ job.created }} UTC</small></td><td role="cell"><span class="mobile-label">Location</span>{{ providers[job.source] }}{% if job.destination %} → {{ providers[job.destination] }}{% endif %}</td><td role="cell"><span class="mobile-label">Status</span><span class="badge {{ 'good' if job.status == 'Completed' else 'warning' if job.status in ['Failed', 'Interrupted'] else '' }}">{{ job.status }}</span></td><td role="cell" class="transfer-cell"><span class="mobile-label">Result</span>{{ job.detail or '—' }}
+{% if job.can_undo and job.status == 'Completed' %}<form class="actions" method="post" action="/jobs/{{ job.id }}/undo"><input type="hidden" name="csrf" value="{{ csrf }}"><button aria-label="Undo {{ job.operation|lower }} of {{ job.name }}">Undo</button></form>{% endif %}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% else %}<div class="empty card">No jobs yet. Start a scan or transfer to see it here.</div>{% endif %}
+{% endblock %}

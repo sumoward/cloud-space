@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#FCFCFC">
+  <title>{{ title }} · Cloud Space</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="/icon.png" type="image/png">
+  {% if not shared %}<link rel="manifest" href="/static/manifest.webmanifest" crossorigin="use-credentials">{% endif %}
+</head>
+<body>
+  <header class="top">
+    <div class="shell top-inner">
+      <a class="brand" href="{{ view_root }}/"><img src="/icon.png" width="32" height="32" alt="">Cloud Space</a>
+      <nav aria-label="Main navigation">
+        {% for path, label in [('/', 'Overview'), ('/inventory', 'Inventory'), ('/photos', 'Canonical photos')] if shared and view_root %}
+          <a href="{{ view_root }}{{ path }}"{% if title == label %} aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+        {% if not shared %}
+        {% for path, label in [('/', 'Overview'), ('/inventory', 'Inventory'), ('/duplicates', 'Duplicates'), ('/photos', 'Canonical photos'), ('/jobs', 'Jobs'), ('/settings', 'Settings'), ('/share', 'Share')] %}
+          <a href="{{ path }}"{% if title == label %} aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+        {% endif %}
+      </nav>
+    </div>
+  </header>
+  <main class="shell">
+    {% if shared and not error %}<div class="banner"><strong>Read-only shared view</strong>{% if share_label %}<span>{{ share_label }}</span>{% endif %}</div>
+    {% elif demo %}<div class="banner"><strong>Demo workspace</strong><span>Sample files only. Try scans, copies and moves without connecting an account.</span></div>{% endif %}
+    {% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="shell"><span>Cloud Space</span></footer>
+</body>
+</html>
