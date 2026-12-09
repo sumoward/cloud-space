@@ -12,7 +12,7 @@ python3 -m venv .venv
 .venv/bin/uvicorn app:app --host 0.0.0.0 --port 8000 --no-access-log
 ```
 
-Open <http://localhost:8000>. Browse **Inventory**, expand a row’s **Transfer** action and choose a destination. Use **Copy** to keep the source, or explicitly confirm **Move** to remove it only after the destination has been read back and verified. **Jobs** shows the outcome. In **Duplicates**, choose which exact copy represents the photo in **Canonical photos**, without deleting anything.
+Open <http://localhost:8000>. Browse **Inventory**, expand a row’s **Transfer** action and choose a destination, or select multiple files and use the bulk controls. A folder link opens its indexed contents, with an option to transfer all indexed files in the folder and its subfolders. Use **Copy** to keep the source, or explicitly confirm **Move** to remove it only after the destination has been read back and verified. **Jobs** shows the outcome and, where supported, an **Undo** action. In **Duplicates**, choose which exact copy represents the photo in **Canonical photos**, without deleting anything.
 
 ## Connect your own workspace
 
@@ -35,7 +35,7 @@ In **Settings**, connect through the provider’s consent screen, then scan. Nev
 
 - Scanning indexes metadata and downloads eligible files temporarily to compute comparable SHA-256 hashes across providers. Files over 50 MiB are metadata-only; unknown sizes are omitted from totals. The exact match view compares bytes, not visual similarity. Same-name-and-size matches are shown separately as possible matches and do not affect storage estimates or canonical selection.
 - Native Google Docs, Sheets and Slides are shown in inventory, but export and transfer are not supported. Google Photos can upload photos and videos and serve as a copy source, but cannot be a move source. Media that Google re-encodes may fail the byte-for-byte destination check; the source is always kept if verification fails.
-- Transfers target the destination root; local and demo files never overwrite an existing name, and Dropbox can rename on collision. Jobs run in the app process. Interrupted or failed transfers can leave a destination copy; check both locations before retrying.
+- Transfers target the destination root, including bulk transfers from a folder. Local and demo files never overwrite an existing name, and Dropbox can rename on collision. Jobs run in the app process. Interrupted or failed transfers can leave a destination copy; check both locations before retrying. Undo checks the recorded destination before removing anything and does not overwrite files at the original path. Transfers into real Google Photos cannot be undone because its API cannot delete media.
 
 ## Test
 

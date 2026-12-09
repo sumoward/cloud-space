@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app as cloud
+from connectors import MAX_BYTES
 from inventory import Store, canonical_photos, duplicate_groups, find_item, migrate_demo, scan, seed_demo, transfer
 
 
@@ -184,3 +185,82 @@ def test_existing_demo_migration_preserves_previous_changes(tmp_path):
     demo["drive"].delete(example)
     migrate_demo(tmp_path, db, demo)
     assert not (demo["drive"].root / example.path).exists()
+
+
+def test_inventory_trim_reset_provider_and_folder_links(client):
+    overview = client.get("/").text
+    assert 'href="/inventory?provider=drive">Google Drive' in overview
+    assert "Files recorded in Inventory" in overview and "one keeper per exact duplicate group" in overview
+    result = client.get("/inventory", params={"q": "  rOaD  ", "provider": "drive"})
+    assert 'value="rOaD"' in result.text and "Roadmap.csv" in result.text
+    assert 'autocomplete="off"' in result.text and 'href="/inventory">Reset filters' in result.text
+    assert "path=Projects%2F" in result.text
+    result = client.get("/inventory", params={"provider": "drive", "path": "Projects/"})
+    assert 'aria-current="page">Projects' in result.text and "Transfer this folder" in result.text
+    assert "Roadmap.csv" in result.text and "Dolomites.png" not in result.text
+    special = client.get("/inventory", params={"q": "q+&%_"})
+    assert 'value="q+&amp;%_"' in special.text and "No matching files" in special.text
+
+
+@pytest.mark.parametrize("operation", ("Move", "Copy"))
+def test_transfer_idempotency_and_undo(client, operation):
+    csrf = re.search(r'name="csrf" value="([^"]+)"', client.get("/inventory").text)[1]
+    form = {
+        "csrf": csrf, "token": "submission", "provider": "drive", "id": "Projects/Roadmap.csv",
+        "destination": "dropbox", "operation": operation, "confirm": "yes",
+    }
+    headers = {"Accept": "application/json"}
+    assert client.post("/transfer", data=form, headers=headers).json() == {"location": "/jobs"}
+    assert client.post("/transfer", data=form, headers=headers).json() == {"location": "/jobs"}
+    db = cloud.app.state.store
+    transfer_job, = db.jobs()
+    assert transfer_job["status"] == "Completed"
+    assert "Undo " + operation.lower() in client.get("/jobs").text
+    client.post(f'/jobs/{transfer_job["id"]}/undo', data={"csrf": csrf})
+    client.post(f'/jobs/{transfer_job["id"]}/undo', data={"csrf": csrf})
+    undo_job, original_job = db.jobs()
+    assert undo_job["status"] == "Completed"
+    assert not original_job["can_undo"]
+    assert find_item(db, "drive", "Projects/Roadmap.csv")[0].path == "Projects/Roadmap.csv"
+    with pytest.raises(ValueError):
+        find_item(db, "dropbox", "Roadmap.csv")
+
+
+def test_moved_keeper_preserves_explicit_choice(client):
+    db = cloud.app.state.store
+    match = next(group for group in duplicate_groups(db.rows()) if len(group["rows"]) == 3)
+    with db.connect() as connection:
+        connection.execute("INSERT INTO keepers VALUES (?, ?, ?)", (match["key"], "dropbox", "Backups/Dolomites backup.png"))
+    csrf = re.search(r'name="csrf" value="([^"]+)"', client.get("/inventory").text)[1]
+    form = {"csrf": csrf, "provider": "dropbox", "id": "Backups/Dolomites backup.png", "destination": "photos", "operation": "Move", "confirm": "yes"}
+    client.post("/transfer", data=form)
+    assert db.keepers()[match["key"]] == ("photos", "Dolomites backup.png")
+    assert "Dolomites backup.png" in client.get("/photos").text
+    assert "Keeper preference moved" in client.get("/jobs").text
+    client.post("/transfer", data={**form, "provider": "photos", "id": "Dolomites backup.png", "destination": "dropbox"})
+    assert db.keepers()[match["key"]] == ("dropbox", "Dolomites backup.png")
+
+
+def test_transfer_validation_and_folder_bulk(client):
+    inventory = client.get("/inventory", params={"q": "roadmap"}).text
+    csrf = re.search(r'name="csrf" value="([^"]+)"', inventory)[1]
+    assert "Cancel</button>" in inventory and "photos and videos only" in inventory
+    form = {"csrf": csrf, "provider": "drive", "id": "Projects/Roadmap.csv",
+            "destination": "dropbox", "operation": "Move", "return_query": "q=roadmap"}
+    headers = {"Accept": "application/json"}
+    response = client.post("/transfer", data=form, headers=headers)
+    assert response.status_code == 422 and "confirmation box" in response.json()["message"]
+    response = client.post("/transfer", data={**form, "destination": "photos", "operation": "Copy"}, headers=headers)
+    assert response.status_code == 422 and "only" in response.json()["message"]
+    db = cloud.app.state.store
+    item, digest = find_item(db, "drive", form["id"])
+    with db.connect() as connection:
+        db.upsert(connection, "drive", replace(item, size=MAX_BYTES + 1), digest)
+    assert "Too large to transfer (over 50 MiB)" in client.get("/inventory", params={"q": "roadmap"}).text
+    client.post("/transfer", data={"csrf": csrf, "provider": "drive", "folder": "Projects/",
+                                  "destination": "dropbox", "operation": "Copy"})
+    job, = db.jobs()
+    assert job["name"] == "Cloud Space brief.txt" and job["status"] == "Completed"
+    client.post("/transfer", data={"csrf": csrf, "selection": ['["photos", "Lake Bled.png"]', '["photos", "Pacific coast.png"]'],
+                                  "destination": "drive", "operation": "Copy"})
+    assert len(db.jobs()) == 3 and all(row["status"] == "Completed" for row in db.jobs())

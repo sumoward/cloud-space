@@ -5,7 +5,8 @@
 {% if jobs %}
 <div class="table-wrap card"><table><thead><tr><th scope="col">Operation</th><th scope="col">Location</th><th scope="col">Status</th><th scope="col">Result</th></tr></thead><tbody>
 {% for job in jobs %}
-<tr><td><strong>{{ job.operation }} · {{ job.name }}</strong><small>{{ job.created }} UTC</small></td><td>{{ providers[job.source] }}{% if job.destination %} → {{ providers[job.destination] }}{% endif %}</td><td><span class="badge {{ 'good' if job.status == 'Completed' else 'warning' if job.status in ['Failed', 'Interrupted'] else '' }}">{{ job.status }}</span></td><td>{{ job.detail or '—' }}</td></tr>
+<tr><td><strong>{{ job.operation }} · {{ job.name }}</strong><small>{{ job.created }} UTC</small></td><td>{{ providers[job.source] }}{% if job.destination %} → {{ providers[job.destination] }}{% endif %}</td><td><span class="badge {{ 'good' if job.status == 'Completed' else 'warning' if job.status in ['Failed', 'Interrupted'] else '' }}">{{ job.status }}</span></td><td>{{ job.detail or '—' }}
+{% if job.can_undo and job.status == 'Completed' %}<form class="actions" method="post" action="/jobs/{{ job.id }}/undo"><input type="hidden" name="csrf" value="{{ csrf }}"><button aria-label="Undo {{ job.operation|lower }} of {{ job.name }}">Undo</button></form>{% endif %}</td></tr>
 {% endfor %}
 </tbody></table></div>
 {% else %}<div class="empty card">No jobs yet. Start a scan or transfer to see it here.</div>{% endif %}

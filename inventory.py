@@ -126,6 +126,11 @@ class Store:
                 CREATE TABLE IF NOT EXISTS keepers (
                     group_key TEXT PRIMARY KEY, provider TEXT NOT NULL, item_id TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS transfers (
+                    job_id INTEGER PRIMARY KEY, token TEXT NOT NULL, provider TEXT NOT NULL,
+                    item_id TEXT NOT NULL, receipt TEXT NOT NULL DEFAULT '', undo_job INTEGER,
+                    UNIQUE (token, provider, item_id)
+                );
                 CREATE TABLE IF NOT EXISTS tokens (provider TEXT PRIMARY KEY, token TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS workspace (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS scans (
@@ -201,7 +206,10 @@ class Store:
 
     def jobs(self):
         with self.connect() as db:
-            return db.execute("SELECT * FROM jobs ORDER BY id DESC").fetchall()
+            return db.execute("""
+                SELECT jobs.*, (receipt != '' AND undo_job IS NULL) AS can_undo
+                FROM jobs LEFT JOIN transfers ON transfers.job_id = jobs.id ORDER BY jobs.id DESC
+            """).fetchall()
 
     def keepers(self):
         with self.connect() as db:
@@ -315,7 +323,7 @@ def canonical_photos(rows, keepers=None):
     )
 
 
-def transfer(store: Store, source, destination, src, dst, item: Item, move: bool, expected=""):
+def transfer(store: Store, source, destination, src, dst, item: Item, move: bool, expected="", restore=None):
     if not item.readable or not dst.can_upload or (move and not src.can_delete):
         raise ValueError("This file or provider does not support that transfer.")
     if item.size is not None and item.size > MAX_BYTES:
@@ -324,7 +332,7 @@ def transfer(store: Store, source, destination, src, dst, item: Item, move: bool
     fingerprint = sha256(data)
     if not matches_digest(data, expected or item.digest):
         raise ValueError("The source changed. Scan again before retrying.")
-    created = dst.upload(item.name, data, item.mime)
+    created = dst.restore(restore, data) if restore else dst.upload(item.name, data, item.mime)
     with store.connect() as db:
         store.upsert(db, destination, created, created.digest)
     try:
@@ -342,3 +350,10 @@ def transfer(store: Store, source, destination, src, dst, item: Item, move: bool
             raise ValueError("Copy verified, but source removal could not be confirmed. Check both locations.") from exc
         with store.connect() as db:
             db.execute("DELETE FROM items WHERE provider=? AND id=?", (source, item.id))
+            keeper_moved = db.execute(
+                "UPDATE keepers SET provider=?, item_id=? WHERE provider=? AND item_id=?",
+                (destination, created.id, source, item.id),
+            ).rowcount
+    else:
+        keeper_moved = 0
+    return created, fingerprint, bool(keeper_moved)

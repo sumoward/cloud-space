@@ -23,6 +23,7 @@ class Item:
     digest: str = ""
     revision: str = ""
     readable: bool = True
+    parent: str = ""
 
 
 def sha256(data: bytes) -> str:
@@ -71,6 +72,9 @@ class Connector:
     def delete(self, item: Item) -> None:
         raise NotImplementedError
 
+    def restore(self, item: Item, data: bytes) -> Item:
+        return self.upload(item.name, data, item.mime)
+
 
 class Local(Connector):
     def __init__(self, root: Path):
@@ -109,7 +113,13 @@ class Local(Connector):
     def upload(self, name: str, data: bytes, kind: str) -> Item:
         if not name or "/" in name or "\\" in name or name in (".", ".."):
             raise ValueError("Invalid file name.")
-        path = self._path(name)
+        return self._write(name, data)
+
+    def restore(self, item: Item, data: bytes) -> Item:
+        return self._write(item.path, data)
+
+    def _write(self, id: str, data: bytes) -> Item:
+        path = self._path(id)
         with path.open("xb") as stream:
             stream.write(data)
         return self._item(path)
@@ -195,6 +205,7 @@ class Drive(Remote):
             int(row["size"]) if "size" in row else None, row["mimeType"],
             row.get("modifiedTime", ""), f"md5:{checksum}" if checksum else "",
             row.get("version", ""), not row["mimeType"].startswith("application/vnd.google-apps."),
+            next(iter(row.get("parents", [])), ""),
         )
 
     def list_items(self) -> Iterable[Item]:
@@ -228,7 +239,28 @@ class Drive(Remote):
         return self.read("GET", f"{self.files}/{quote(item.id, safe='')}", params={"alt": "media"})
 
     def upload(self, name: str, data: bytes, kind: str) -> Item:
-        row = self.request("POST", self.files, json={"name": name, "mimeType": kind}, params={"fields": "id"})
+        return self._upload(name, data, kind)
+
+    def restore(self, item: Item, data: bytes) -> Item:
+        current = self.request("GET", f"{self.files}/{quote(item.id, safe='')}", params={"fields": "parents,trashed"})
+        if not current["trashed"]:
+            raise ValueError("The original Drive file is no longer in the trash.")
+        parent = item.parent or next(iter(current.get("parents", [])), "")
+        if not parent:
+            raise ValueError("The original Drive folder could not be identified.")
+        escaped_name = item.name.replace("\\", "\\\\").replace("'", "\\'")
+        existing = self.request("GET", self.files, params={
+            "q": f"trashed = false and '{parent}' in parents and name = '{escaped_name}'", "fields": "files(id)",
+        })
+        if existing.get("files"):
+            raise ValueError("The original Drive path is occupied. No file was replaced.")
+        return replace(self._upload(item.name, data, item.mime, parent), path=item.path)
+
+    def _upload(self, name: str, data: bytes, kind: str, parent: str = "") -> Item:
+        metadata = {"name": name, "mimeType": kind}
+        if parent:
+            metadata["parents"] = [parent]
+        row = self.request("POST", self.files, json=metadata, params={"fields": "id"})
         id = quote(row["id"], safe="")
         try:
             result = self.request(
@@ -276,8 +308,14 @@ class Dropbox(Remote):
         })
 
     def upload(self, name: str, data: bytes, kind: str) -> Item:
+        return self._upload("/" + name, data, True)
+
+    def restore(self, item: Item, data: bytes) -> Item:
+        return self._upload(item.path, data, False)
+
+    def _upload(self, path: str, data: bytes, autorename: bool) -> Item:
         return self._item(self.request("POST", f"{self.content}/upload", headers={
-            "Dropbox-API-Arg": json.dumps({"path": "/" + name, "mode": "add", "autorename": True}),
+            "Dropbox-API-Arg": json.dumps({"path": path, "mode": "add", "autorename": autorename, "strict_conflict": not autorename}),
             "Content-Type": "application/octet-stream",
         }, content=data))
 

@@ -2,22 +2,24 @@ import base64
 import binascii
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import time
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from pathlib import Path
 from threading import Lock
 from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from connectors import MAX_BYTES, Drive, Dropbox, Local, OAuth, Photos, sha256
+from connectors import MAX_BYTES, Drive, Dropbox, Item, Local, OAuth, Photos, sha256
 from inventory import (
     PREFERENCE, PROVIDERS, Store, canonical_photos, duplicate_groups, duplicate_totals, find_item,
     migrate_demo, name_conflicts, png, scan, seed_demo, transfer,
@@ -238,8 +240,15 @@ def dashboard(request: Request):
 @app.get("/inventory", response_class=HTMLResponse)
 def inventory(
     request: Request, q: str = "", provider: str = "", kind: str = "", page: int = 1,
-    copies: str = "", sort: str = "name", order: str = "asc",
+    copies: str = "", sort: str = "name", order: str = "asc", path: str = "",
 ):
+    q = q.strip()
+    path = path.strip("/")
+    prefix = path + "/" if path else ""
+    if provider not in PROVIDERS:
+        provider = ""
+    if kind not in ("media", "other"):
+        kind = ""
     all_rows = visible_rows(request)
     matches = {}
     for match in sorted(duplicate_groups(all_rows), key=lambda group: group["exact"]):
@@ -252,6 +261,7 @@ def inventory(
     rows = [
         {**row, "match": matches.get((row["provider"], row["id"]))} for row in all_rows
         if (not provider or provider == row["provider"])
+        and row["path"].lstrip("/").startswith(prefix)
         and q.casefold() in row["path"].casefold()
         and (not kind or (row["mime"].startswith(("image/", "video/")) == (kind == "media")))
         and (not copies or ((row["provider"], row["id"]) in matches) == (copies == "duplicates"))
@@ -267,16 +277,44 @@ def inventory(
     rows = sorted(known, key=value, reverse=order == "desc") + unknown
     page = max(1, min(page, (len(rows) + 49) // 50))
     fields = {"q": q, "provider": provider, "kind": kind, "copies": copies}
+    if path:
+        fields["path"] = prefix
+    view = {"sort": sort, "order": order}
+
+    def folder_links(parts, key):
+        return [
+            (name, "/inventory?" + urlencode({
+                "provider": key, "path": "/".join(parts[:index + 1]) + "/",
+                "kind": kind, "copies": copies, **view,
+            }))
+            for index, name in enumerate(parts)
+        ]
+
+    page_rows = rows[50 * (page-1):50 * page]
+    targets = [key for key in PROVIDERS if ready(request, key)]
+    folder_destinations = [
+        key for key in targets if key != provider and all(
+            row["mime"].startswith(("image/", "video/")) or key != "photos"
+            for row in all_rows if row["provider"] == provider and row["path"].lstrip("/").startswith(prefix)
+        )
+    ] if path and provider else []
+    for row in page_rows:
+        row["folders"] = folder_links(row["path"].lstrip("/").split("/")[:-1], row["provider"])
+        row["destinations"] = [key for key in targets if transfer_error(row, row["provider"], key, False, True) is None]
+        row["selection"] = json.dumps([row["provider"], row["id"]])
     sort_links = {
         key: urlencode({**fields, "sort": key, "order": "desc" if key == sort and order == "asc" else "asc"})
         for key in SORT_COLUMNS
     }
     return render(
-        request, "inventory.html", "Inventory", rows=rows[50 * (page-1):50 * page], total=len(rows),
+        request, "inventory.html", "Inventory", rows=page_rows, total=len(rows),
         page=page, more=page * 50 < len(rows), q=q, provider=provider, kind=kind,
         copies=copies, sort=sort, order=order, columns=SORT_COLUMNS, sort_links=sort_links,
-        filters=urlencode({**fields, "sort": sort, "order": order}),
-        targets=[key for key in PROVIDERS if ready(request, key)], max_bytes=MAX_BYTES,
+        path=prefix, breadcrumbs=folder_links(path.split("/"), provider) if path else [],
+        provider_root="/inventory?" + urlencode({"provider": provider, "kind": kind, "copies": copies, **view}),
+        filters=urlencode({**fields, **view}),
+        targets=targets, max_bytes=MAX_BYTES, transfer_token=secrets.token_urlsafe(24),
+        folder_destinations=folder_destinations,
     )
 
 
@@ -375,34 +413,166 @@ def jobs(request: Request):
 
 @app.post("/transfer")
 def queue_transfer(
-    request: Request, background: BackgroundTasks, csrf: str = Form(), provider: str = Form(),
-    id: str = Form(), destination: str = Form(), operation: str = Form(), confirm: str = Form(""),
+    request: Request, background: BackgroundTasks, csrf: str = Form(), provider: str = Form(""),
+    id: str = Form(""), destination: str = Form(), operation: str = Form(), confirm: str = Form(""),
+    token: str = Form(""), selection: list[str] = Form([]), folder: str = Form(""),
+    return_query: str = Form(""),
 ):
     check_csrf(request, csrf)
-    if operation not in ("Move", "Copy") or provider == destination or not all(ready(request, key) for key in (provider, destination)):
-        raise HTTPException(400, "Choose a different connected destination.")
+    inventory_url = "/inventory" + ("?" + return_query if return_query else "")
+
+    def result(path, notice):
+        if request.headers.get("accept") == "application/json":
+            if path == "/jobs":
+                request.session["notice"] = notice
+                return JSONResponse({"location": path})
+            return JSONResponse({"message": notice}, status_code=422)
+        return redirect(request, path, notice)
+
+    if operation not in ("Move", "Copy") or not ready(request, destination):
+        return result(inventory_url, "Choose a connected destination and an operation.")
     if operation == "Move" and confirm != "yes":
-        return redirect(request, "/inventory", "Check the confirmation box before moving an item.")
+        return result(inventory_url, "Check the confirmation box before moving an item.")
     db = store(request)
-    try:
-        with TOKEN_LOCK:
-            connections = {key: db.token(key).get("connection") for key in (provider, destination)}
-            item, digest = find_item(db, provider, id)
-    except (ValueError, httpx.HTTPError) as exc:
-        return redirect(request, "/inventory", error_text(exc))
-    if operation == "Move" and provider == "photos" and provider not in request.app.state.demo:
-        return redirect(request, "/inventory", "Google Photos supports copying only.")
-    job = db.new_job(operation, item.name, provider, destination)
+    demo = bool(request.app.state.demo)
+    if folder and provider:
+        prefix = folder.strip("/") + "/"
+        items = [(row["provider"], row["id"]) for row in visible_rows(request)
+                 if row["provider"] == provider and row["path"].lstrip("/").startswith(prefix)]
+    elif id:
+        items = [(provider, id)]
+    else:
+        try:
+            items = [json.loads(value) for value in selection]
+            if any(not isinstance(pair, list) or len(pair) != 2
+                   or not all(isinstance(value, str) for value in pair) for pair in items):
+                raise ValueError
+            items = [tuple(pair) for pair in items]
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Invalid file selection.") from None
+    if not items:
+        if token:
+            with db.connect() as connection:
+                if connection.execute("SELECT 1 FROM transfers WHERE token=?", (token,)).fetchone():
+                    return result("/jobs", "Transfer already submitted.")
+        return result(inventory_url, "Select at least one file.")
+    if not token:
+        token = hashlib.sha256(json.dumps([csrf, items, operation, destination]).encode()).hexdigest()
+    planned = []
+    existing = 0
+    blocked = []
+    with TOKEN_LOCK, db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        for source, item_id in dict.fromkeys(items):
+            duplicate = connection.execute("""
+                SELECT 1 FROM transfers JOIN jobs ON jobs.id = transfers.job_id
+                WHERE provider=? AND item_id=? AND
+                (token=? OR jobs.status IN ('Queued','Running'))
+            """, (source, item_id, token)).fetchone()
+            if duplicate:
+                existing += 1
+                continue
+            try:
+                if not ready(request, source):
+                    raise ValueError("The source is not connected.")
+                item, digest = find_item(db, source, item_id)
+                reason = transfer_error(asdict(item), source, destination, operation == "Move", demo)
+                if reason:
+                    raise ValueError(reason)
+            except ValueError as exc:
+                blocked.append(str(exc))
+                continue
+            versions = {key: db.token(key).get("connection") for key in (source, destination)}
+            job = connection.execute(
+                "INSERT INTO jobs (operation, name, source, destination) VALUES (?, ?, ?, ?)",
+                (operation, item.name, source, destination),
+            ).lastrowid
+            connection.execute("INSERT INTO transfers (job_id, token, provider, item_id) VALUES (?, ?, ?, ?)",
+                               (job, token, source, item_id))
+            planned.append((job, source, item, digest, versions))
+
+    def perform(job, source, item, digest, versions):
+        check_connections(db, versions)
+        src, dst = connector(request, source), connector(request, destination)
+        moved = operation == "Move"
+        created, fingerprint, keeper_moved = transfer(db, source, destination, src, dst, item, moved, digest)
+        if dst.can_delete:
+            with db.connect() as connection:
+                connection.execute("UPDATE transfers SET receipt=? WHERE job_id=?", (
+                    json.dumps({"original": asdict(item), "created": asdict(created),
+                                "fingerprint": fingerprint, "connections": versions}), job,
+                ))
+        return ("Destination verified." + (" Source removed." if moved else " Source kept.")
+                + (" Keeper preference moved with the file." if keeper_moved else "")
+                + (" Undo unavailable: Google Photos does not allow deletion." if not dst.can_delete else ""))
+
+    for entry in planned:
+        background.add_task(run_job, db, entry[0], lambda entry=entry: perform(*entry))
+    skipped = f" {len(blocked)} skipped: " + " ".join(dict.fromkeys(blocked)) if blocked else ""
+    if planned:
+        return result("/jobs", f"{len(planned)} {operation.lower()} job(s) queued." + skipped)
+    if existing:
+        return result("/jobs", "Transfer already submitted." + skipped)
+    return result(inventory_url, blocked[0] if blocked else "No files found.")
+
+
+def transfer_error(item, source, destination, move, demo):
+    if source == destination:
+        return "Choose a different destination."
+    if item["size"] is not None and item["size"] > MAX_BYTES:
+        return f"Too large to transfer (over {MAX_BYTES // 1024**2} MiB)."
+    if not item["readable"]:
+        return "This file is inventory only."
+    if destination == "photos" and not item["mime"].startswith(("image/", "video/")):
+        return "Google Photos accepts photos and videos only."
+    if move and source == "photos" and not demo:
+        return "Google Photos supports copying only."
+    return None
+
+
+def check_connections(db, versions):
+    if any(db.token(key).get("connection") != version for key, version in versions.items()):
+        raise ValueError("A provider was reconnected. Nothing was changed.")
+
+
+@app.post("/jobs/{job_id}/undo")
+def queue_undo(request: Request, job_id: int, background: BackgroundTasks, csrf: str = Form()):
+    check_csrf(request, csrf)
+    db = store(request)
+    with db.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("""
+            SELECT jobs.*, receipt FROM jobs JOIN transfers ON transfers.job_id = jobs.id
+            WHERE jobs.id=? AND jobs.status='Completed' AND receipt != '' AND undo_job IS NULL
+        """, (job_id,)).fetchone()
+        if not row:
+            return redirect(request, "/jobs", "This transfer cannot be undone again.")
+        source, destination = row["source"], row["destination"]
+        job = connection.execute(
+            "INSERT INTO jobs (operation, name, source, destination) VALUES (?, ?, ?, ?)",
+            ("Undo " + row["operation"], row["name"], destination, source if row["operation"] == "Move" else ""),
+        ).lastrowid
+        connection.execute("UPDATE transfers SET undo_job=? WHERE job_id=?", (job, job_id))
+    receipt = json.loads(row["receipt"])
 
     def perform():
-        if any(db.token(key).get("connection") != version for key, version in connections.items()):
-            raise ValueError("A provider was reconnected. Scan again before retrying.")
-        src, dst = connector(request, provider), connector(request, destination)
-        transfer(db, provider, destination, src, dst, item, operation == "Move", digest)
-        return "Destination verified." + (" Source removed." if operation == "Move" else " Source kept.")
+        check_connections(db, receipt["connections"])
+        dst = connector(request, destination)
+        created = Item(**receipt["created"])
+        original = Item(**receipt["original"])
+        if row["operation"] == "Move":
+            transfer(db, destination, source, dst, connector(request, source), created, True,
+                     receipt["fingerprint"], restore=original)
+            return "Restored and verified at the original path. Moved copy removed."
+        if sha256(dst.download(created)) != receipt["fingerprint"]:
+            raise ValueError("The destination file changed. Nothing was removed.")
+        dst.delete(created)
+        with db.connect() as connection:
+            connection.execute("DELETE FROM items WHERE provider=? AND id=?", (destination, created.id))
+        return "Verified and removed the created copy."
 
     background.add_task(run_job, db, job, perform)
-    return redirect(request, "/jobs", f"{operation} queued.")
+    return redirect(request, "/jobs", "Undo queued.")
 
 
 @app.post("/scan/{key}")
