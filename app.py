@@ -362,7 +362,12 @@ def inventory(
     for row in page_rows:
         row["folders"] = folder_links(row["path"].lstrip("/").split("/")[:-1], row["provider"])
         row["destinations"] = [key for key in targets if transfer_error(row, row["provider"], key, False, True) is None]
-        row["selection"] = json.dumps([row["provider"], row["id"]])
+        row["version"] = item_version(row)
+        row["selection"] = json.dumps([row["provider"], row["id"], row["version"]])
+    folder_version = selection_version([
+        (row["provider"], row["id"], item_version(row)) for row in all_rows
+        if path and row["provider"] == provider and row["path"].lstrip("/").startswith(prefix)
+    ]) if folder_destinations else ""
     sort_links = {
         key: urlencode({**fields, "sort": key, "order": "desc" if key == sort and order == "asc" else "asc"})
         for key in SORT_COLUMNS
@@ -377,6 +382,7 @@ def inventory(
         targets=targets, max_bytes=MAX_BYTES, transfer_token=secrets.token_urlsafe(24),
         folder_destinations=folder_destinations,
         folder_transfer_available=bool(folder_destinations),
+        folder_version=folder_version,
     )
 
 
@@ -507,7 +513,7 @@ def queue_transfer(
     request: Request, background: BackgroundTasks, csrf: str = Form(), provider: str = Form(""),
     id: str = Form(""), destination: str = Form(), operation: str = Form(), confirm: str = Form(""),
     token: str = Form(""), selection: list[str] = Form([]), folder: str = Form(""),
-    return_query: str = Form(""),
+    return_query: str = Form(""), revision: str = Form(""), folder_version: str = Form(""),
 ):
     check_csrf(request, csrf)
     inventory_url = "/inventory" + ("?" + return_query if return_query else "")
@@ -530,17 +536,19 @@ def queue_transfer(
         if provider == "drive" and not demo:
             return result(inventory_url, "Select individual Drive files. Folder transfers cannot distinguish folders with the same name.")
         prefix = folder.strip("/") + "/"
-        items = [(row["provider"], row["id"]) for row in visible_rows(request)
+        items = [(row["provider"], row["id"], item_version(row)) for row in visible_rows(request)
                  if row["provider"] == provider and row["path"].lstrip("/").startswith(prefix)]
+        if operation == "Move" and items and folder_version != selection_version(items):
+            return result(inventory_url, "This folder changed. Reload Inventory before moving it.")
     elif id:
-        items = [(provider, id)]
+        items = [(provider, id, revision)]
     else:
         try:
             items = [json.loads(value) for value in selection]
-            if any(not isinstance(pair, list) or len(pair) != 2
+            if any(not isinstance(pair, list) or len(pair) not in (2, 3)
                    or not all(isinstance(value, str) for value in pair) for pair in items):
                 raise ValueError
-            items = [tuple(pair) for pair in items]
+            items = [tuple(pair) if len(pair) == 3 else (*pair, "") for pair in items]
         except (TypeError, ValueError):
             raise HTTPException(400, "Invalid file selection.") from None
     if not items:
@@ -556,7 +564,7 @@ def queue_transfer(
     blocked = []
     with TOKEN_LOCK, db.connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        for source, item_id in dict.fromkeys(items):
+        for source, item_id, version in dict.fromkeys(items):
             duplicate = connection.execute("""
                 SELECT 1 FROM transfers JOIN jobs ON jobs.id = transfers.job_id
                 WHERE provider=? AND item_id=? AND
@@ -569,6 +577,8 @@ def queue_transfer(
                 if not ready(request, source):
                     raise ValueError("The source is not connected.")
                 item, digest = find_item(db, source, item_id)
+                if operation == "Move" and version != item_version({**asdict(item), "fingerprint": digest}):
+                    raise ValueError("This file changed. Reload Inventory before moving it.")
                 reason = transfer_error(asdict(item), source, destination, operation == "Move", demo)
                 if reason:
                     raise ValueError(reason)
@@ -621,6 +631,14 @@ def transfer_error(item, source, destination, move, demo):
     if move and source == "photos" and not demo:
         return "Google Photos supports copying only."
     return None
+
+
+def selection_version(items):
+    return hashlib.sha256(json.dumps(sorted(items)).encode()).hexdigest()
+
+
+def item_version(item):
+    return selection_version([item["revision"], item["modified"], item["fingerprint"]])
 
 
 def check_connections(db, versions):

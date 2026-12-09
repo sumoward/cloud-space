@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import asdict, replace
 import re
 
 import pytest
@@ -88,6 +88,7 @@ def test_demo_transfer_through_browser_routes(tmp_path, monkeypatch):
         form = {
             "csrf": csrf, "provider": "drive", "id": "Projects/Roadmap.csv",
             "destination": "dropbox", "operation": "Move",
+            "revision": re.search(r'name="revision" value="([^"]+)"', response.text)[1],
         }
         assert client.post("/transfer", data={**form, "csrf": "wrong"}).status_code == 403
         assert "confirmation box" in client.post("/transfer", data=form).text
@@ -209,6 +210,7 @@ def test_transfer_idempotency_and_undo(client, operation):
         "csrf": csrf, "token": "submission", "provider": "drive", "id": "Projects/Roadmap.csv",
         "destination": "dropbox", "operation": operation, "confirm": "yes",
     }
+    form["revision"] = revision_for("drive", form["id"])
     headers = {"Accept": "application/json"}
     assert client.post("/transfer", data=form, headers=headers).json() == {"location": "/jobs"}
     assert client.post("/transfer", data=form, headers=headers).json() == {"location": "/jobs"}
@@ -233,11 +235,13 @@ def test_moved_keeper_preserves_explicit_choice(client):
         connection.execute("INSERT INTO keepers VALUES (?, ?, ?)", (match["key"], "dropbox", "Backups/Dolomites backup.png"))
     csrf = re.search(r'name="csrf" value="([^"]+)"', client.get("/inventory").text)[1]
     form = {"csrf": csrf, "provider": "dropbox", "id": "Backups/Dolomites backup.png", "destination": "photos", "operation": "Move", "confirm": "yes"}
+    form["revision"] = revision_for(form["provider"], form["id"])
     client.post("/transfer", data=form)
     assert db.keepers()[match["key"]] == ("photos", "Dolomites backup.png")
     assert "Dolomites backup.png" in client.get("/photos").text
     assert "Keeper preference moved" in client.get("/jobs").text
-    client.post("/transfer", data={**form, "provider": "photos", "id": "Dolomites backup.png", "destination": "dropbox"})
+    client.post("/transfer", data={**form, "provider": "photos", "id": "Dolomites backup.png", "destination": "dropbox",
+                                   "revision": revision_for("photos", "Dolomites backup.png")})
     assert db.keepers()[match["key"]] == ("dropbox", "Dolomites backup.png")
 
 
@@ -358,3 +362,24 @@ def test_real_drive_folder_transfer_requires_explicit_file_selection(client, mon
     }, headers={"Accept": "application/json"})
     assert response.status_code == 422 and "cannot distinguish" in response.json()["message"]
     assert not cloud.app.state.store.jobs()
+
+
+def revision_for(provider, id):
+    item, digest = find_item(cloud.app.state.store, provider, id)
+    return cloud.item_version({**asdict(item), "fingerprint": digest})
+
+
+def test_move_rejects_a_stale_inventory_form(client):
+    page = client.get("/inventory", params={"q": "roadmap"}).text
+    csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
+    revision = re.search(r'name="revision" value="([^"]+)"', page)[1]
+    drive = cloud.app.state.demo["drive"]
+    path = drive.root / "Projects/Roadmap.csv"
+    path.write_bytes(b"newer content")
+    scan(cloud.app.state.store, "drive", drive)
+    response = client.post("/transfer", data={
+        "csrf": csrf, "provider": "drive", "id": "Projects/Roadmap.csv", "destination": "dropbox",
+        "operation": "Move", "confirm": "yes", "revision": revision,
+    }, headers={"Accept": "application/json"})
+    assert response.status_code == 422 and "This file changed" in response.json()["message"]
+    assert path.read_bytes() == b"newer content"

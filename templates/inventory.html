@@ -22,7 +22,7 @@
 {% if targets|length > 1 %}
 <form id="bulk-transfer" class="card bulk-transfer" action="/transfer" method="post">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ transfer_token }}"><input type="hidden" name="return_query" value="{{ filters }}&amp;page={{ page }}">
-  {% if folder_transfer_available %}<input type="hidden" name="provider" value="{{ provider }}"><input type="hidden" name="folder" value="{{ path }}" disabled>{% endif %}
+  {% if folder_transfer_available %}<input type="hidden" name="provider" value="{{ provider }}"><input type="hidden" name="folder" value="{{ path }}" disabled><input type="hidden" name="folder_version" value="{{ folder_version }}">{% endif %}
   <div><label class="confirm"><input type="checkbox" id="select-visible"> Select all visible files</label>{% if folder_transfer_available %}<label class="confirm"><input type="checkbox" id="transfer-folder"> Transfer this folder (all indexed files in it)</label>{% endif %}</div>
   <label>Destination <select name="destination" required><option value="">Choose provider</option>{% for key in targets %}<option value="{{ key }}" data-name="{{ providers[key] }}"{% if key not in folder_destinations %} data-folder-blocked{% endif %}>{{ providers[key] }}</option>{% endfor %}</select></label>
   <label class="confirm"><input type="checkbox" name="confirm" value="yes"> Confirm source removal for move</label>
@@ -58,7 +58,7 @@
       <td role="cell" class="transfer-cell"><span class="mobile-label">Actions</span>{% if row.destinations %}
         <details><summary>Transfer</summary>
           <form class="transfer" method="post" action="/transfer">
-            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="provider" value="{{ row.provider }}"><input type="hidden" name="id" value="{{ row.id }}"><input type="hidden" name="token" value="{{ transfer_token }}"><input type="hidden" name="return_query" value="{{ filters }}&amp;page={{ page }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="provider" value="{{ row.provider }}"><input type="hidden" name="id" value="{{ row.id }}"><input type="hidden" name="revision" value="{{ row.version }}"><input type="hidden" name="token" value="{{ transfer_token }}"><input type="hidden" name="return_query" value="{{ filters }}&amp;page={{ page }}">
             <label>Destination <select name="destination" required><option value="">Choose provider</option>{% for key in targets if key != row.provider %}<option value="{{ key }}"{% if key not in row.destinations %} disabled{% endif %}>{{ providers[key] }}{% if key == 'photos' and key not in row.destinations %} (photos and videos only){% endif %}</option>{% endfor %}</select></label>
             {% if demo or row.provider != 'photos' %}<label class="confirm"><input type="checkbox" name="confirm" value="yes"> Confirm source removal for move</label>{% endif %}
             <div class="actions"><button class="primary" name="operation" value="Copy">Copy</button>{% if demo or row.provider != 'photos' %}<button name="operation" value="Move">Move</button>{% endif %}<button type="button" class="cancel-transfer">Cancel</button></div>
