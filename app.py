@@ -3,6 +3,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import time
@@ -17,6 +18,7 @@ from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from connectors import MAX_BYTES, Drive, Dropbox, Item, Local, OAuth, Photos, sha256
@@ -93,11 +95,15 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 templates = Jinja2Templates(directory=ROOT / "templates")
+SHARED_PATHS = {"", "/", "/inventory", "/photos", "/preview"}
+PUBLIC_ASSETS = {"/static/style.css", "/static/inventory.js", "/icon.png"}
 
 
 @app.middleware("http")
 async def private_workspace(request: Request, call_next):
-    if ACCESS_PASSWORD:
+    path = request.url.path
+    shared = path.startswith("/share/")
+    if ACCESS_PASSWORD and not shared and not (request.method in {"GET", "HEAD"} and path in PUBLIC_ASSETS):
         try:
             scheme, encoded = request.headers.get("authorization", "").split(" ", 1)
             supplied = base64.b64decode(encoded, validate=True).decode().partition(":")
@@ -108,11 +114,33 @@ async def private_workspace(request: Request, call_next):
             allowed = False
         if not allowed:
             return PlainTextResponse("Cloud Space is private.", 401, headers={"WWW-Authenticate": 'Basic realm="Cloud Space"'})
-    response = await call_next(request)
+    try:
+        if shared:
+            token, separator, view = path[len("/share/"):].partition("/")
+            with store(request).connect() as db:
+                share = db.execute("SELECT id, label FROM shares WHERE token=? AND revoked IS NULL", (token,)).fetchone()
+                if share:
+                    request.state.share = share["label"]
+                    request.state.view_root = "/share/" + token
+                    if request.method == "GET" and (separator + view) in SHARED_PATHS:
+                        db.execute("UPDATE shares SET last_used=CURRENT_TIMESTAMP WHERE id=?", (share["id"],))
+            if not share:
+                response = error_page(request, 404, "Share link unavailable", "This link is invalid or has been revoked.")
+            elif request.method != "GET":
+                response = error_page(request, 405, "Read-only view", "Share links do not allow changes.")
+            elif separator + view not in SHARED_PATHS:
+                response = error_page(request, 404, "Page not found", "This page is not available through a share link.")
+            else:
+                response = await call_next(request)
+        else:
+            response = await call_next(request)
+    except Exception as exc:
+        logging.getLogger(__name__).error("Workspace request failed: %s", type(exc).__name__)
+        response = error_page(request, 500, "Something went wrong", "Try again. If the problem continues, contact the workspace owner.")
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Referrer-Policy"] = "no-referrer" if shared else "same-origin"
     return response
 
 
@@ -178,11 +206,30 @@ def visible_rows(request):
 
 
 def render(request, template, title, **context):
-    csrf = request.session.setdefault("csrf", secrets.token_urlsafe(32))
+    shared = hasattr(request.state, "share")
+    csrf = "" if shared else request.session.setdefault("csrf", secrets.token_urlsafe(32))
     return templates.TemplateResponse(request, template, {
         "title": title, "providers": PROVIDERS, "csrf": csrf, "demo": bool(request.app.state.demo),
-        "notice": request.session.pop("notice", ""), **context,
+        "notice": "" if shared else request.session.pop("notice", ""),
+        "shared": shared, "share_label": getattr(request.state, "share", ""),
+        "view_root": getattr(request.state, "view_root", ""), **context,
     })
+
+
+def error_page(request, status, title, detail):
+    return templates.TemplateResponse(request, "error.html", {
+        "title": title, "detail": detail, "view_root": getattr(request.state, "view_root", ""),
+        "shared": request.url.path.startswith("/share/"), "error": True,
+    }, status_code=status)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    title = {404: "Page not found", 403: "Access denied", 405: "Method not allowed"}.get(exc.status_code, "Request could not be completed")
+    response = error_page(request, exc.status_code, title, exc.detail)
+    if exc.headers:
+        response.headers.update(exc.headers)
+    return response
 
 
 def check_csrf(request, csrf):
@@ -219,6 +266,8 @@ def run_job(db, job, action):
 
 
 @app.get("/", response_class=HTMLResponse)
+@app.get("/share/{token}", response_class=HTMLResponse)
+@app.get("/share/{token}/", response_class=HTMLResponse)
 def dashboard(request: Request):
     rows = visible_rows(request)
     keepers = store(request).keepers()
@@ -238,6 +287,7 @@ def dashboard(request: Request):
 
 
 @app.get("/inventory", response_class=HTMLResponse)
+@app.get("/share/{token}/inventory", response_class=HTMLResponse)
 def inventory(
     request: Request, q: str = "", provider: str = "", kind: str = "", page: int = 1,
     copies: str = "", sort: str = "name", order: str = "asc", path: str = "",
@@ -280,10 +330,11 @@ def inventory(
     if path:
         fields["path"] = prefix
     view = {"sort": sort, "order": order}
+    inventory_url = getattr(request.state, "view_root", "") + "/inventory"
 
     def folder_links(parts, key):
         return [
-            (name, "/inventory?" + urlencode({
+            (name, inventory_url + "?" + urlencode({
                 "provider": key, "path": "/".join(parts[:index + 1]) + "/",
                 "kind": kind, "copies": copies, **view,
             }))
@@ -291,7 +342,7 @@ def inventory(
         ]
 
     page_rows = rows[50 * (page-1):50 * page]
-    targets = [key for key in PROVIDERS if ready(request, key)]
+    targets = [] if hasattr(request.state, "share") else [key for key in PROVIDERS if ready(request, key)]
     folder_destinations = [
         key for key in targets if key != provider and all(
             row["mime"].startswith(("image/", "video/")) or key != "photos"
@@ -311,7 +362,7 @@ def inventory(
         page=page, more=page * 50 < len(rows), q=q, provider=provider, kind=kind,
         copies=copies, sort=sort, order=order, columns=SORT_COLUMNS, sort_links=sort_links,
         path=prefix, breadcrumbs=folder_links(path.split("/"), provider) if path else [],
-        provider_root="/inventory?" + urlencode({"provider": provider, "kind": kind, "copies": copies, **view}),
+        provider_root=inventory_url + "?" + urlencode({"provider": provider, "kind": kind, "copies": copies, **view}),
         filters=urlencode({**fields, **view}),
         targets=targets, max_bytes=MAX_BYTES, transfer_token=secrets.token_urlsafe(24),
         folder_destinations=folder_destinations,
@@ -377,13 +428,19 @@ def undo_keeper(request: Request, csrf: str = Form()):
 
 
 @app.get("/photos", response_class=HTMLResponse)
+@app.get("/share/{token}/photos", response_class=HTMLResponse)
 def photos(request: Request):
     rows = canonical_photos(visible_rows(request), store(request).keepers())
     return render(request, "photos.html", "Canonical photos", rows=rows, preference=[PROVIDERS[key] for key in PREFERENCE])
 
 
 @app.get("/preview")
+@app.get("/share/{token}/preview")
 def preview(request: Request, provider: str, id: str):
+    if hasattr(request.state, "share"):
+        allowed = canonical_photos(visible_rows(request), store(request).keepers())
+        if not any(row["provider"] == provider and row["id"] == id for row in allowed):
+            raise HTTPException(404)
     try:
         item, _ = find_item(store(request), provider, id)
         if item.mime not in PREVIEW_TYPES:
@@ -391,6 +448,29 @@ def preview(request: Request, provider: str, id: str):
         return Response(connector(request, provider).download(item), media_type=item.mime)
     except (ValueError, httpx.HTTPError, OSError):
         raise HTTPException(404, "Preview is unavailable.") from None
+
+
+@app.get("/share", response_class=HTMLResponse)
+def shares(request: Request):
+    with store(request).connect() as db:
+        links = db.execute("SELECT * FROM shares ORDER BY id DESC").fetchall()
+    return render(request, "share.html", "Share", links=links, origin=public_origin(request), protected=bool(ACCESS_PASSWORD))
+
+
+@app.post("/share")
+def create_share(request: Request, csrf: str = Form(), label: str = Form("", max_length=100)):
+    check_csrf(request, csrf)
+    with store(request).connect() as db:
+        db.execute("INSERT INTO shares (token, label) VALUES (?, ?)", (secrets.token_urlsafe(32), label.strip()))
+    return redirect(request, "/share", "Read-only link created.")
+
+
+@app.post("/shares/{id}/revoke")
+def revoke_share(request: Request, id: int, csrf: str = Form()):
+    check_csrf(request, csrf)
+    with store(request).connect() as db:
+        db.execute("UPDATE shares SET revoked=CURRENT_TIMESTAMP WHERE id=? AND revoked IS NULL", (id,))
+    return redirect(request, "/share", "Link revoked.")
 
 
 @app.get("/icon.png")
@@ -578,7 +658,10 @@ def queue_undo(request: Request, job_id: int, background: BackgroundTasks, csrf:
 @app.post("/scan/{key}")
 def queue_scan(request: Request, key: str, background: BackgroundTasks, csrf: str = Form()):
     check_csrf(request, csrf)
+    wants_json = request.headers.get("accept") == "application/json"
     if not ready(request, key):
+        if wants_json:
+            return JSONResponse({"message": "Connect this provider before scanning."}, status_code=422)
         return redirect(request, "/settings", "Connect this provider before scanning.")
     db = store(request)
     job = db.new_job("Scan", PROVIDERS[key], key)
@@ -588,10 +671,12 @@ def queue_scan(request: Request, key: str, background: BackgroundTasks, csrf: st
         return f"{count:,} items indexed."
 
     background.add_task(run_job, db, job, perform)
+    if wants_json:
+        return JSONResponse({"job": job}, status_code=202)
     return redirect(request, "/jobs", "Scan queued.")
 
 
-def callback_url(request, key):
+def public_origin(request):
     base = os.getenv("CLOUDSPACE_PUBLIC_URL")
     if not base:
         scheme = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
@@ -600,7 +685,11 @@ def callback_url(request, key):
         if scheme not in ("http", "https") or not parsed.hostname or parsed.username or any((parsed.path, parsed.query, parsed.fragment)):
             raise HTTPException(400, "Invalid external host. Set CLOUDSPACE_PUBLIC_URL.")
         base = f"{scheme}://{host}"
-    return f"{base.rstrip('/')}/oauth/{key}/callback"
+    return base.rstrip("/")
+
+
+def callback_url(request, key):
+    return f"{public_origin(request)}/oauth/{key}/callback"
 
 
 @app.get("/settings", response_class=HTMLResponse)
@@ -610,7 +699,8 @@ def settings(request: Request):
             "Demo" if key in request.app.state.demo else "Local" if key == "local" else
             "Connected" if ready(request, key) else "Not connected" if key in OAUTH else "Not configured"
         ) for key in PROVIDERS
-    }, oauth=OAUTH.keys(), scans=store(request).scans(), picker=bool(request.session.get("picker")))
+    }, oauth=OAUTH.keys(), scans=store(request).scans(), picker=bool(request.session.get("picker")),
+        callbacks={key: callback_url(request, key) for key in CLASSES})
 
 
 @app.post("/oauth/{key}")

@@ -2,7 +2,7 @@
 {% block content %}
 <section class="page-head">
   <div><p class="eyebrow">Workspace</p><h1>Cloud overview</h1><p>See what’s stored, where it lives, and what’s duplicated.</p></div>
-  <a class="button primary" href="/inventory">Browse inventory →</a>
+  <a class="button primary" href="{{ view_root }}/inventory">Browse inventory →</a>
 </section>
 <section class="grid metrics" aria-label="Storage summary">
   <article class="card"><span>Indexed items</span><strong>{{ total }}</strong><small>Files recorded in Inventory by provider scans</small></article>
@@ -10,21 +10,22 @@
   <article class="card"><span>Extra copies</span><strong>{{ copies }}</strong><small>{{ wasted|bytes(true) }} in exact duplicates</small></article>
   <article class="card"><span>Canonical photos</span><strong>{{ photos }}</strong><small>Unique photos plus one keeper per exact duplicate group</small></article>
 </section>
-<div class="section-head"><div><h2>Storage providers</h2><p>Scan providers to refresh your inventory.</p></div><a href="/settings">Manage connections →</a></div>
+<div class="section-head"><div><h2>Storage providers</h2>{% if not shared %}<p>Scan providers to refresh your inventory.</p>{% endif %}</div>{% if not shared %}<a href="/settings">Manage connections →</a>{% endif %}</div>
 <section class="grid providers" aria-label="Storage providers">
   {% for key, label in providers.items() %}
   {% set stat = stats[key] %}
   <article class="card provider-card">
     <div class="card-head"><span class="mark {{ key }}" aria-hidden="true">{{ {'drive':'△', 'photos':'✿', 'dropbox':'❖', 'local':'▱'}[key] }}</span><span class="badge">{{ 'Sample data' if demo and key != 'local' else 'Ready' if stat.ready else 'Not connected' }}</span></div>
-    <h3><a href="/inventory?provider={{ key }}">{{ label }}</a></h3>
+    <h3><a href="{{ view_root }}/inventory?provider={{ key }}">{{ label }}</a></h3>
     <p>{{ stat.count }} items <span class="divider">·</span> {{ stat.used|bytes }}</p>
     {% if stat.used >= 1024 %}<small>{{ stat.used|bytes(true) }}</small>{% endif %}
     {% if stat.ready %}
     <div class="card-foot"><small>{{ 'Scanned ' ~ scans[key] ~ ' UTC' if key in scans else 'Not scanned yet' }}</small>
-      <form method="post" action="/scan/{{ key }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Scan</button></form>
+      {% if not shared %}{% include 'scan_form.html' %}{% endif %}
     </div>
     {% endif %}
   </article>
   {% endfor %}
 </section>
+{% if not shared %}<script src="/static/scans.js" defer></script>{% endif %}
 {% endblock %}

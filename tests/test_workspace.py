@@ -264,3 +264,74 @@ def test_transfer_validation_and_folder_bulk(client):
     client.post("/transfer", data={"csrf": csrf, "selection": ['["photos", "Lake Bled.png"]', '["photos", "Pacific coast.png"]'],
                                   "destination": "drive", "operation": "Copy"})
     assert len(db.jobs()) == 3 and all(row["status"] == "Completed" for row in db.jobs())
+
+
+def test_share_scope_owner_auth_and_revocation(client, monkeypatch):
+    monkeypatch.setattr(cloud, "ACCESS_PASSWORD", "test-owner-password")
+    owner = ("cloudspace", "test-owner-password")
+    assert client.get("/inventory").status_code == 401
+    assert client.get("/share").status_code == 401
+    assert client.get("/settings").status_code == 401
+    page = client.get("/share", auth=owner)
+    csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
+    page = client.post("/share", auth=owner, data={"csrf": csrf, "label": "Family review"})
+    path = re.search(r'href="(/share/[\w-]+)">Open read-only view', page.text)[1]
+    assert "Last used never" in page.text
+
+    with TestClient(cloud.app) as guest:
+        overview = guest.get(path)
+        assert overview.status_code == 200 and "Family review" in overview.text
+        assert "Manage connections" not in overview.text and "/scan/" not in overview.text
+        assert overview.headers["Referrer-Policy"] == "no-referrer"
+        inventory = guest.get(path + "/inventory", params={"q": "roadmap"})
+        assert inventory.status_code == 200 and "Roadmap.csv" in inventory.text
+        assert 'action="/transfer"' not in inventory.text and "Transfer this folder" not in inventory.text
+        assert f'action="{path}/inventory"' in inventory.text and "path=Projects" in inventory.text
+        photos = guest.get(path + "/photos")
+        assert photos.status_code == 200 and f'src="{path}/preview?' in photos.text
+        assert guest.get(path + "/preview", params={"provider": "photos", "id": "Lake Bled.png"}).status_code == 200
+        assert guest.get(path + "/preview", params={"provider": "drive", "id": "Travel/Lake Bled.png"}).status_code == 404
+        assert guest.get("/static/style.css").status_code == 200
+        assert guest.get(path + "/settings").status_code == 404
+        assert guest.get(path + "/jobs").status_code == 404
+        for endpoint in ("/transfer", "/scan/drive", "/keeper", "/oauth/drive", "/inventory"):
+            assert guest.post(path + endpoint, data={"csrf": csrf}, auth=owner).status_code == 405
+        assert guest.post("/transfer", data={"csrf": csrf}).status_code == 401
+
+    page = client.get("/share", auth=owner)
+    assert "Last used never" not in page.text
+    revoke = re.search(r'action="(/shares/\d+/revoke)"', page.text)[1]
+    assert client.post(revoke, auth=owner, data={"csrf": "wrong"}).status_code == 403
+    assert "Link revoked" in client.post(revoke, auth=owner, data={"csrf": csrf}).text
+    assert client.get(path + "/inventory").status_code == 404
+    assert client.get(path + "/preview", params={"provider": "photos", "id": "Lake Bled.png"}).status_code == 404
+
+
+def test_html_errors(client, monkeypatch):
+    for path in ("/not-a-real-page", "/share/not-a-real-link"):
+        response = client.get(path)
+        assert response.status_code == 404
+        assert response.headers["content-type"].startswith("text/html")
+        assert 'href="/"' in response.text and "Cloud Space" in response.text
+
+    def unavailable(request):
+        raise RuntimeError("private internal detail")
+
+    monkeypatch.setattr(cloud, "visible_rows", unavailable)
+    response = client.get("/inventory")
+    assert response.status_code == 500 and "Something went wrong" in response.text
+    assert "private internal detail" not in response.text
+
+
+def test_provider_setup_and_scan_fallback(client):
+    settings = client.get("/settings")
+    for value in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "DROPBOX_APP_KEY", "DROPBOX_APP_SECRET", "CLOUDSPACE_PASSWORD"):
+        assert value in settings.text
+    for provider in ("drive", "photos", "dropbox"):
+        assert f"http://testserver/oauth/{provider}/callback" in settings.text
+    assert "Request changes" not in settings.text
+    csrf = re.search(r'name="csrf" value="([^"]+)"', settings.text)[1]
+    response = client.post("/scan/drive", data={"csrf": csrf}, headers={"Accept": "application/json"})
+    assert response.status_code == 202 and response.json()["job"]
+    response = client.post("/scan/drive", data={"csrf": csrf}, follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"] == "/jobs"

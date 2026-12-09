@@ -1,0 +1,6 @@
+<form class="scan-form" method="post" action="/scan/{{ key }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button>Scan</button>
+  <p class="scan-feedback" role="status" hidden></p>
+  <a href="/jobs" class="scan-jobs" hidden>View jobs</a>
+</form>

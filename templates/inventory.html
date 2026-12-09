@@ -1,18 +1,18 @@
 {% extends 'base.html' %}
 {% block content %}
-<section class="page-head"><div><p class="eyebrow">Files</p><h1>Inventory</h1><p>Find files across your providers and copy or move them to a connected destination.</p></div></section>
-<form id="inventory-filters" class="filters card" method="get" action="/inventory" autocomplete="off">
+<section class="page-head"><div><p class="eyebrow">Files</p><h1>Inventory</h1><p>{% if shared %}Browse and search indexed files in this workspace.{% else %}Find files across your providers and copy or move them to a connected destination.{% endif %}</p></div></section>
+<form id="inventory-filters" class="filters card" method="get" action="{{ view_root }}/inventory" autocomplete="off">
   <input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="order" value="{{ order }}">
   {% if path %}<input type="hidden" name="path" value="{{ path }}">{% endif %}
-  <label>Search <input type="search" name="q" value="{{ q }}" placeholder="Search by name or path"></label>
+  <label class="search-field">Search <input type="search" name="q" value="{{ q }}" placeholder="Search files"></label>
   <label>Provider <select name="provider"><option value="">All providers</option>{% for key, label in providers.items() %}<option value="{{ key }}"{% if provider == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
   <label>Type <select name="kind"><option value="">All types</option><option value="media"{% if kind == 'media' %} selected{% endif %}>Photos and videos</option><option value="other"{% if kind == 'other' %} selected{% endif %}>Other files</option></select></label>
   <label>Copies <select name="copies"><option value="">All items</option><option value="duplicates"{% if copies == 'duplicates' %} selected{% endif %}>Duplicates only</option><option value="unique"{% if copies == 'unique' %} selected{% endif %}>Unique only</option></select></label>
-  <div class="filter-actions"><button class="primary">Apply filters</button><a href="/inventory">Reset filters</a></div>
+  <div class="filter-actions"><button class="primary">Apply filters</button><a href="{{ view_root }}/inventory">Reset filters</a></div>
 </form>
 {% if provider or breadcrumbs %}
 <nav class="breadcrumbs" aria-label="Folder path">
-  <a href="/inventory">All providers</a>
+  <a href="{{ view_root }}/inventory">All providers</a>
   {% if provider %}<span aria-hidden="true">/</span>{% if breadcrumbs %}<a href="{{ provider_root }}">{{ providers[provider] }}</a>{% else %}<span aria-current="page">{{ providers[provider] }}</span>{% endif %}{% endif %}
   {% for name, href in breadcrumbs %}<span aria-hidden="true">/</span>{% if loop.last %}<span aria-current="page">{{ name }}</span>{% else %}<a href="{{ href }}">{{ name }}</a>{% endif %}{% endfor %}
 </nav>
@@ -32,13 +32,13 @@
 </form>
 {% endif %}
 <nav class="mobile-sort" aria-label="Sort inventory">{% for key, label in columns.items() %}<a href="?{{ sort_links[key] }}"{% if sort == key %} aria-current="true"{% endif %}>{{ label }} {{ ('↑' if order == 'asc' else '↓') if sort == key else '↕' }}</a>{% endfor %}</nav>
-<div class="table-wrap card inventory-table">
+<div class="table-wrap card stacked-table">
 <table role="table" aria-label="Inventory items">
   <thead role="rowgroup"><tr role="row">
     {% for key, label in columns.items() %}
     <th scope="col"{% if sort == key %} aria-sort="{{ 'ascending' if order == 'asc' else 'descending' }}"{% endif %}><a href="?{{ sort_links[key] }}">{{ label }} <span aria-hidden="true">{{ ('↑' if order == 'asc' else '↓') if sort == key else '↕' }}</span></a></th>
     {% endfor %}
-    <th scope="col">Copies</th><th scope="col">Actions</th>
+    <th scope="col">Copies</th>{% if not shared %}<th scope="col">Actions</th>{% endif %}
   </tr></thead>
   <tbody role="rowgroup">
   {% for row in rows %}
@@ -49,7 +49,11 @@
       </td>
       <td role="cell"><span class="mobile-label">Provider</span><span class="badge">{{ providers[row.provider] }}</span></td>
       <td role="cell"><span class="mobile-label">Size</span>{{ row.size|bytes }}</td><td role="cell"><span class="mobile-label">Modified</span>{{ row.modified[:10] or '—' }}</td>
-      <td role="cell"><span class="mobile-label">Copies</span>{% if row.match %}<a class="badge {{ 'good' if row.match.exact else 'warning' }}" href="/duplicates#{{ row.match.key }}">{{ (row.match.rows|length ~ ' copies') if row.match.exact else 'Possible match' }}</a>{% else %}<span class="badge">Unique</span>{% endif %}</td>
+      <td role="cell"><span class="mobile-label">Copies</span>{% if row.match %}
+        {% set badge = (row.match.rows|length ~ ' copies') if row.match.exact else 'Possible match' %}
+        {% if shared %}<span class="badge">{{ badge }}</span>{% else %}<a class="badge {{ 'good' if row.match.exact else 'warning' }}" href="/duplicates#{{ row.match.key }}">{{ badge }}</a>{% endif %}
+      {% else %}<span class="badge">Unique</span>{% endif %}</td>
+      {% if not shared %}
       <td role="cell" class="transfer-cell"><span class="mobile-label">Actions</span>{% if row.destinations %}
         <details><summary>Transfer</summary>
           <form class="transfer" method="post" action="/transfer">
@@ -62,6 +66,7 @@
         </details>
       {% elif row.size is not none and row.size > max_bytes %}<small>Too large to transfer (over {{ max_bytes // 1048576 }} MiB)</small>
       {% elif not row.readable %}<small>Inventory only</small>{% else %}—{% endif %}</td>
+      {% endif %}
     </tr>
   {% endfor %}
   </tbody>

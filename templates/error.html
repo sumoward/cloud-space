@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="page-head">
+  <div><h1>{{ title }}</h1><p>{{ detail }}</p></div>
+  <a class="button" href="{{ view_root }}/">{% if shared and not view_root %}Owner sign-in{% else %}Back to overview{% endif %}</a>
+</section>
+{% endblock %}

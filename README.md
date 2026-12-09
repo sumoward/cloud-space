@@ -18,7 +18,7 @@ Open <http://localhost:8000>. Browse **Inventory**, expand a row’s **Transfer*
 
 Use a **separate** `CLOUDSPACE_DATA_DIR` for a connected workspace. The default is `~/cloud-space-data`; it holds the SQLite inventory, provider tokens, job history, imports and demo files. Run one server worker. Use a private data directory; tokens are stored locally in SQLite, not encrypted by this app.
 
-Set `CLOUDSPACE_PASSWORD` before enabling any connector. The browser sign-in username is `cloudspace`; use a strong random password and HTTPS for any non-local workspace. This is a single account with full workspace access, not a multi-user or public-sharing service. Share the credential-free demo or deploy behind your own authenticated HTTPS proxy for private use. Configure proxy access logs to omit OAuth callback query strings.
+Set `CLOUDSPACE_PASSWORD` before enabling any connector. The browser sign-in username is `cloudspace`; use a strong random password and HTTPS for any non-local workspace. The owner account manages the workspace; guests use separate read-only links. Configure proxy access logs to omit OAuth callback query strings and redact the token segment of `/share/…` URLs.
 
 | Provider | Environment and authorization |
 | --- | --- |
@@ -30,6 +30,10 @@ Set `CLOUDSPACE_PASSWORD` before enabling any connector. The browser sign-in use
 Set `CLOUDSPACE_PUBLIC_URL` to the app origin for a hosted workspace, e.g. `https://cloudspace.example.com`. Otherwise callback URLs use the request scheme and host, including `X-Forwarded-Proto` and `X-Forwarded-Host`; any reverse proxy must strip untrusted versions of those headers and set its own. Set `CLOUDSPACE_SECURE_COOKIES=true` for HTTPS, and provision a random `CLOUDSPACE_SESSION_SECRET` to preserve sessions across restarts. Keep secrets in the hosting environment, not in Git.
 
 In **Settings**, connect through the provider’s consent screen, then scan. Never enter a provider password into Cloud Space. For Photos you can click **Choose photos**, finish the selection at Google, return to Settings, and click **Import selection**. This copies up to 20 selected items per picker session into Local folder and leaves the Google originals untouched. Since March 2025 the Library API can list only app-created media; there is no full-library scan or API deletion of Google Photos originals.
+
+## Share a read-only view
+
+Use **Share → Create read-only link**. Links show the live Overview, Inventory and Canonical photos (including photo previews), not a snapshot. Anyone with the URL can see those views without the owner password, but cannot change anything. **Share** shows when each link was created and last used. Select **Revoke** to disable it immediately. Share only with the intended recipients, and set the owner password before running the workspace anywhere other people can reach. A link to a loopback address works only from the machine running Cloud Space; it does not publish the app.
 
 ## First-version limits
 

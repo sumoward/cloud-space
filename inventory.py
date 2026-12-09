@@ -132,6 +132,10 @@ class Store:
                     UNIQUE (token, provider, item_id)
                 );
                 CREATE TABLE IF NOT EXISTS tokens (provider TEXT PRIMARY KEY, token TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS shares (
+                    id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE, label TEXT NOT NULL,
+                    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, last_used TEXT, revoked TEXT
+                );
                 CREATE TABLE IF NOT EXISTS workspace (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS scans (
                     provider TEXT PRIMARY KEY, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP

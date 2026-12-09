@@ -62,6 +62,14 @@ button:hover, .button:hover { background: #f0f4fa; text-decoration: none; }
 :focus-visible { outline: 3px solid #1e59bd; outline-offset: 2px; }
 .filters { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr auto; align-items: end; gap: 12px; padding: 16px; }
 .filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.share-create, .share-link { padding: 16px; margin-bottom: 12px; }
+.share-create { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.share-create label { flex: 1 1 210px; min-width: 0; }
+.share-link label { margin-top: 10px; }
+.provider-setup { margin-top: 12px; font-size: 14px; overflow-wrap: anywhere; }
+.provider-setup p { margin-top: 5px; }
+.scan-feedback { font-size: 13px; margin-top: 4px; }
+.scan-jobs { font-size: 13px; }
 .breadcrumbs { margin-top: 12px; gap: 7px; }
 .breadcrumbs a { color: var(--link); padding: 3px 2px; }
 .file-path a { overflow-wrap: anywhere; }
@@ -117,16 +125,16 @@ summary { cursor: pointer; color: var(--link); font-weight: 650; }
   .page-head, .section-head { align-items: flex-start; flex-wrap: wrap; }
   .providers { grid-template-columns: 1fr; }
   .top-inner nav a { font-size: 14px; padding: 6px 8px; }
-  .table-wrap:not(.inventory-table) table { min-width: 630px; }
+  .search-field { grid-column: 1 / -1; }
   .mobile-sort { display: flex; margin-bottom: 8px; }
   .mobile-sort a { padding: 5px; }
-  .inventory-table { border: 0; background: transparent; overflow: visible; }
-  .inventory-table table, .inventory-table tbody { display: block; }
-  .inventory-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .inventory-table thead a { visibility: hidden; }
-  .inventory-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
-  .inventory-table td { display: block; min-width: 0; padding: 9px 12px; }
-  .inventory-table .file-cell, .inventory-table .transfer-cell { grid-column: 1 / -1; }
-  .inventory-table .file-cell, .inventory-table .select-cell { border-top: 0; }
+  .stacked-table { border: 0; background: transparent; overflow: visible; }
+  .stacked-table table, .stacked-table tbody { display: block; }
+  .stacked-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .stacked-table thead a { visibility: hidden; }
+  .stacked-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  .stacked-table td { display: block; min-width: 0; padding: 9px 12px; }
+  .stacked-table .file-cell, .stacked-table .transfer-cell { grid-column: 1 / -1; }
+  .stacked-table .file-cell { border-top: 0; }
   .mobile-label { display: block; margin-bottom: 3px; color: var(--muted); font-size: 12px; }
 }

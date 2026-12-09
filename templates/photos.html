@@ -1,12 +1,12 @@
 {% extends 'base.html' %}
 {% block content %}
-<section class="page-head"><div><p class="eyebrow">Organization</p><h1>Canonical photos</h1><p>One representative per exact match. Possible matches are kept separate.</p></div><a class="button" href="/duplicates">Review duplicates →</a></section>
-<div class="notice">Default order: {{ preference|join(' → ') }}. A keeper you choose takes precedence.</div>
+<section class="page-head"><div><p class="eyebrow">Organization</p><h1>Canonical photos</h1><p>One representative per exact match. Possible matches are kept separate.</p></div>{% if not shared %}<a class="button" href="/duplicates">Review duplicates →</a>{% endif %}</section>
+<div class="notice">Default order: {{ preference|join(' → ') }}. A keeper chosen by the workspace owner takes precedence.</div>
 <div class="section-head"><h2>{{ rows|length }} {{ 'photo' if rows|length == 1 else 'photos' }}</h2></div>
 <section class="grid photo-grid" aria-label="Photo collection">
 {% for row in rows %}
   <article class="card photo">
-    <div class="photo-preview">{% if row.mime in ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'] %}<img loading="lazy" src="/preview?{{ {'provider': row.provider, 'id': row.id}|urlencode }}" alt="{{ row.name }}">{% else %}<span>Preview unavailable</span>{% endif %}</div>
+    <div class="photo-preview">{% if row.mime in ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'] %}<img loading="lazy" src="{{ view_root }}/preview?{{ {'provider': row.provider, 'id': row.id}|urlencode }}" alt="{{ row.name }}">{% else %}<span>Preview unavailable</span>{% endif %}</div>
     <div class="photo-caption"><strong>{{ row.name }}</strong><small>{{ providers[row.provider] }} · {{ row.size|bytes }}</small></div>
   </article>
 {% else %}<div class="empty card">No photos indexed yet. Scan a provider or import a Google Photos selection.</div>{% endfor %}
