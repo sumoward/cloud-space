@@ -104,7 +104,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(cloud, "ACCESS_PASSWORD", None)
     monkeypatch.setattr(cloud, "OAUTH", {})
     monkeypatch.setattr(cloud, "LOCAL", None)
-    with TestClient(cloud.app) as client:
+    with TestClient(cloud.app, client=("127.0.0.1", 50000)) as client:
         yield client
 
 
@@ -278,7 +278,7 @@ def test_share_scope_owner_auth_and_revocation(client, monkeypatch):
     path = re.search(r'href="(/share/[\w-]+)">Open read-only view', page.text)[1]
     assert "Last used never" in page.text
 
-    with TestClient(cloud.app) as guest:
+    with TestClient(cloud.app, client=("127.0.0.1", 50000)) as guest:
         overview = guest.get(path)
         assert overview.status_code == 200 and "Family review" in overview.text
         assert "Manage connections" not in overview.text and "/scan/" not in overview.text
