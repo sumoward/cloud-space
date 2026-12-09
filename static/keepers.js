@@ -15,8 +15,9 @@ document.addEventListener("submit", async (event) => {
     if (!response.ok) throw new Error();
     const page = new DOMParser().parseFromString(await response.text(), "text/html");
     const updated = page.getElementById(card.id);
+    const forms = updated.querySelectorAll(".keeper-form");
     card.querySelectorAll(".keeper-form").forEach((current, index) => {
-      current.replaceWith(updated.querySelectorAll(".keeper-form")[index]);
+      current.replaceWith(forms[index]);
     });
     feedback.replaceChildren(...page.getElementById("keeper-feedback").childNodes);
   } catch {
