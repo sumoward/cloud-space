@@ -307,6 +307,18 @@ def test_share_scope_owner_auth_and_revocation(client, monkeypatch):
     assert client.get(path + "/preview", params={"provider": "photos", "id": "Lake Bled.png"}).status_code == 404
 
 
+def test_owner_password_requires_https_or_direct_loopback(client, monkeypatch):
+    monkeypatch.setattr(cloud, "ACCESS_PASSWORD", "example")
+    auth = ("cloudspace", "example")
+    assert client.get("/inventory", auth=auth).status_code == 200
+    assert client.get("/inventory", auth=auth, headers={"X-Forwarded-Proto": "https"}).status_code == 403
+    with TestClient(cloud.app, client=("192.0.2.1", 1234)) as remote:
+        response = remote.get("/inventory", auth=auth)
+        assert response.status_code == 403 and "HTTPS required" in response.text
+        assert "www-authenticate" not in response.headers
+        assert remote.get("https://testserver/inventory", auth=auth).status_code == 200
+
+
 def test_html_errors(client, monkeypatch):
     for path in ("/not-a-real-page", "/share/not-a-real-link"):
         response = client.get(path)

@@ -2,6 +2,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -104,6 +105,15 @@ async def private_workspace(request: Request, call_next):
     path = request.url.path
     shared = path.startswith("/share/")
     if ACCESS_PASSWORD and not shared and not (request.method in {"GET", "HEAD"} and path in PUBLIC_ASSETS):
+        if request.url.scheme != "https":
+            try:
+                loopback = bool(request.client and ipaddress.ip_address(request.client.host).is_loopback)
+            except ValueError:
+                loopback = False
+            if not loopback or "x-forwarded-proto" in request.headers or "forwarded" in request.headers:
+                response = error_page(request, 403, "HTTPS required", "Use HTTPS to sign in, or open Cloud Space directly from its local machine.")
+                response.headers["Cache-Control"] = "no-store"
+                return response
         try:
             scheme, encoded = request.headers.get("authorization", "").split(" ", 1)
             supplied = base64.b64decode(encoded, validate=True).decode().partition(":")
