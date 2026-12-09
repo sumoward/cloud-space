@@ -199,6 +199,7 @@ def test_inventory_trim_reset_provider_and_folder_links(client):
     assert "path=Projects%2F" in result.text
     result = client.get("/inventory", params={"provider": "drive", "path": "Projects/"})
     assert 'aria-current="page">Projects' in result.text and "Transfer this folder" in result.text
+    assert '<input type="checkbox" id="transfer-folder" name="folder" value="Projects/">' in result.text
     assert "Roadmap.csv" in result.text and "Dolomites.png" not in result.text
     special = client.get("/inventory", params={"q": "q+&%_"})
     assert 'value="q+&amp;%_"' in special.text and "No matching files" in special.text

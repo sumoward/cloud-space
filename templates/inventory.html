@@ -22,8 +22,8 @@
 {% if targets|length > 1 %}
 <form id="bulk-transfer" class="card bulk-transfer" action="/transfer" method="post">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ transfer_token }}"><input type="hidden" name="return_query" value="{{ filters }}&amp;page={{ page }}">
-  {% if folder_transfer_available %}<input type="hidden" name="provider" value="{{ provider }}"><input type="hidden" name="folder" value="{{ path }}" disabled><input type="hidden" name="folder_version" value="{{ folder_version }}">{% endif %}
-  <div><label class="confirm"><input type="checkbox" id="select-visible"> Select all visible files</label>{% if folder_transfer_available %}<label class="confirm"><input type="checkbox" id="transfer-folder"> Transfer this folder (all indexed files in it)</label>{% endif %}</div>
+  {% if folder_transfer_available %}<input type="hidden" name="provider" value="{{ provider }}"><input type="hidden" name="folder_version" value="{{ folder_version }}">{% endif %}
+  <div><label class="confirm"><input type="checkbox" id="select-visible"> Select all visible files</label>{% if folder_transfer_available %}<label class="confirm"><input type="checkbox" id="transfer-folder" name="folder" value="{{ path }}"> Transfer this folder (all indexed files in it)</label>{% endif %}</div>
   <label>Destination <select name="destination" required><option value="">Choose provider</option>{% for key in targets %}<option value="{{ key }}" data-name="{{ providers[key] }}"{% if key not in folder_destinations %} data-folder-blocked{% endif %}>{{ providers[key] }}</option>{% endfor %}</select></label>
   <label class="confirm"><input type="checkbox" name="confirm" value="yes"> Confirm source removal for move</label>
   <div class="actions"><button class="primary" name="operation" value="Copy">Copy files</button><button name="operation" value="Move">Move files</button></div>

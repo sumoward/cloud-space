@@ -23,14 +23,16 @@ if (bulk) {
   const all = document.getElementById("select-visible");
   const folder = document.getElementById("transfer-folder");
   const files = [...document.querySelectorAll('input[name="selection"]')];
-  all.disabled = files.length === 0;
   const update = () => {
+    const folderSelected = !!folder?.checked;
+    all.disabled = folderSelected || files.length === 0;
+    files.forEach((file) => { file.disabled = folderSelected; });
     all.checked = files.length > 0 && files.every((file) => file.checked);
     all.indeterminate = !all.checked && files.some((file) => file.checked);
     const select = bulk.elements.destination;
     const selected = files.filter((file) => file.checked);
     [...select.options].slice(1).forEach((option) => {
-      option.disabled = folder?.checked
+      option.disabled = folderSelected
         ? option.hasAttribute("data-folder-blocked")
         : selected.some((file) => !file.dataset.destinations.split(" ").includes(option.value));
       option.textContent = option.dataset.name + (option.disabled ? " (not available for this selection)" : "");
@@ -42,12 +44,8 @@ if (bulk) {
     update();
   });
   files.forEach((file) => file.addEventListener("change", update));
-  folder?.addEventListener("change", () => {
-    bulk.elements.folder.disabled = !folder.checked;
-    all.disabled = folder.checked || files.length === 0;
-    files.forEach((file) => { file.disabled = folder.checked; });
-    update();
-  });
+  folder?.addEventListener("change", update);
+  window.addEventListener("pageshow", update);
   update();
 }
 
