@@ -358,7 +358,7 @@ def inventory(
             row["mime"].startswith(("image/", "video/")) or key != "photos"
             for row in all_rows if row["provider"] == provider and row["path"].lstrip("/").startswith(prefix)
         )
-    ] if path and provider else []
+    ] if path and provider and (provider != "drive" or request.app.state.demo) else []
     for row in page_rows:
         row["folders"] = folder_links(row["path"].lstrip("/").split("/")[:-1], row["provider"])
         row["destinations"] = [key for key in targets if transfer_error(row, row["provider"], key, False, True) is None]
@@ -376,6 +376,7 @@ def inventory(
         filters=urlencode({**fields, **view}),
         targets=targets, max_bytes=MAX_BYTES, transfer_token=secrets.token_urlsafe(24),
         folder_destinations=folder_destinations,
+        folder_transfer_available=bool(folder_destinations),
     )
 
 
@@ -526,6 +527,8 @@ def queue_transfer(
     db = store(request)
     demo = bool(request.app.state.demo)
     if folder and provider:
+        if provider == "drive" and not demo:
+            return result(inventory_url, "Select individual Drive files. Folder transfers cannot distinguish folders with the same name.")
         prefix = folder.strip("/") + "/"
         items = [(row["provider"], row["id"]) for row in visible_rows(request)
                  if row["provider"] == provider and row["path"].lstrip("/").startswith(prefix)]

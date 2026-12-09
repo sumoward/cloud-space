@@ -347,3 +347,14 @@ def test_provider_setup_and_scan_fallback(client):
     assert response.status_code == 202 and response.json()["job"]
     response = client.post("/scan/drive", data={"csrf": csrf}, follow_redirects=False)
     assert response.status_code == 303 and response.headers["location"] == "/jobs"
+
+
+def test_real_drive_folder_transfer_requires_explicit_file_selection(client, monkeypatch):
+    csrf = re.search(r'name="csrf" value="([^"]+)"', client.get("/inventory").text)[1]
+    monkeypatch.setattr(cloud.app.state, "demo", {})
+    response = client.post("/transfer", data={
+        "csrf": csrf, "provider": "drive", "folder": "Projects/", "destination": "local",
+        "operation": "Move", "confirm": "yes",
+    }, headers={"Accept": "application/json"})
+    assert response.status_code == 422 and "cannot distinguish" in response.json()["message"]
+    assert not cloud.app.state.store.jobs()
