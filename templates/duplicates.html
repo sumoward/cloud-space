@@ -1,0 +1,21 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="page-head"><div><p class="eyebrow">Organization</p><h1>Duplicates</h1><p>Compare exact content matches and possible matches. Picking a keeper never deletes files.</p></div></section>
+<div class="section-head"><h2>{{ groups|length }} match {{ 'group' if groups|length == 1 else 'groups' }}</h2></div>
+{% for match in groups %}
+<article class="card match">
+  <div class="card-head"><div><span class="badge {{ 'good' if match.exact else 'warning' }}">{{ 'Exact match' if match.exact else 'Possible match' }}</span><h3>{{ match.keeper.name }}</h3></div><small>{{ match.rows|length }} copies · {{ (match.wasted|bytes) ~ ' in extra copies' if match.exact else 'Same name and size only' }}</small></div>
+  <ul class="match-list">
+  {% for row in match.rows %}
+    <li><div><strong>{{ row.name }}</strong><small>{{ providers[row.provider] }} · {{ row.path }}</small></div>
+    {% if row is sameas(match.keeper) %}<span class="badge good">Keeper</span>
+    {% else %}
+    <form method="post" action="/keeper">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ match.key }}"><input type="hidden" name="provider" value="{{ row.provider }}"><input type="hidden" name="id" value="{{ row.id }}"><button>Choose keeper</button>
+    </form>
+    {% endif %}</li>
+  {% endfor %}
+  </ul>
+</article>
+{% else %}<div class="empty card">No duplicates found. Scan more providers to compare files.</div>{% endfor %}
+{% endblock %}
