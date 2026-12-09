@@ -19,7 +19,8 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from connectors import MAX_BYTES, Drive, Dropbox, Local, OAuth, Photos, sha256
 from inventory import (
-    PREFERENCE, PROVIDERS, Store, canonical_photos, duplicate_groups, find_item, png, scan, seed_demo, transfer,
+    PREFERENCE, PROVIDERS, Store, canonical_photos, duplicate_groups, duplicate_totals, find_item,
+    migrate_demo, name_conflicts, png, scan, seed_demo, transfer,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -51,6 +52,8 @@ if (OAUTH or LOCAL) and not ACCESS_PASSWORD:
     raise RuntimeError("CLOUDSPACE_PASSWORD is required when connecting real accounts or a local folder.")
 
 CLASSES = {"drive": Drive, "photos": Photos, "dropbox": Dropbox}
+PREVIEW_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"}
+SORT_COLUMNS = {"name": "File", "provider": "Provider", "size": "Size", "modified": "Modified"}
 WORK_LOCK = Lock()
 TOKEN_LOCK = Lock()
 
@@ -72,6 +75,8 @@ async def lifespan(app: FastAPI):
     real = bool(OAUTH or LOCAL)
     app.state.store.reserve_workspace("connected" if real else "demo", app.state.local.root)
     app.state.demo = {} if real else seed_demo(DATA)
+    if not real:
+        migrate_demo(DATA, app.state.store, app.state.demo)
     for key, conn in app.state.demo.items():
         if key not in app.state.store.scans():
             scan(app.state.store, key, conn)
@@ -109,9 +114,11 @@ async def private_workspace(request: Request, call_next):
     return response
 
 
-def display_bytes(size):
+def display_bytes(size, exact=False):
     if size is None:
         return "Unknown"
+    if exact:
+        return f"{size:,} B"
     value = size
     for unit in ("B", "KB", "MB", "GB", "TB"):
         if value < 1024 or unit == "TB":
@@ -212,7 +219,8 @@ def run_job(db, job, action):
 @app.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
     rows = visible_rows(request)
-    groups = [match for match in duplicate_groups(rows, store(request).keepers()) if match["exact"]]
+    keepers = store(request).keepers()
+    copies, wasted = duplicate_totals(duplicate_groups(rows, keepers))
     stats = {
         key: {
             "count": sum(row["provider"] == key for row in rows),
@@ -222,44 +230,112 @@ def dashboard(request: Request):
     }
     return render(
         request, "dashboard.html", "Overview", total=len(rows), stats=stats,
-        used=sum(row["size"] or 0 for row in rows), copies=sum(len(group["rows"]) - 1 for group in groups),
-        wasted=sum(group["wasted"] for group in groups), scans=store(request).scans(),
-        photos=len(canonical_photos(rows, store(request).keepers())),
+        used=sum(row["size"] or 0 for row in rows), copies=copies, wasted=wasted, scans=store(request).scans(),
+        photos=len(canonical_photos(rows, keepers)),
     )
 
 
 @app.get("/inventory", response_class=HTMLResponse)
-def inventory(request: Request, q: str = "", provider: str = "", kind: str = "", page: int = 1):
+def inventory(
+    request: Request, q: str = "", provider: str = "", kind: str = "", page: int = 1,
+    copies: str = "", sort: str = "name", order: str = "asc",
+):
+    all_rows = visible_rows(request)
+    matches = {}
+    for match in sorted(duplicate_groups(all_rows), key=lambda group: group["exact"]):
+        for row in match["rows"]:
+            matches[row["provider"], row["id"]] = match
+    if copies not in ("duplicates", "unique"):
+        copies = ""
+    sort = sort if sort in SORT_COLUMNS else "name"
+    order = "desc" if order == "desc" else "asc"
     rows = [
-        row for row in visible_rows(request)
+        {**row, "match": matches.get((row["provider"], row["id"]))} for row in all_rows
         if (not provider or provider == row["provider"])
         and q.casefold() in row["path"].casefold()
         and (not kind or (row["mime"].startswith(("image/", "video/")) == (kind == "media")))
+        and (not copies or ((row["provider"], row["id"]) in matches) == (copies == "duplicates"))
     ]
     rows.sort(key=lambda row: (row["name"].casefold(), row["provider"], row["id"]))
+
+    def value(row):
+        raw = PROVIDERS[row["provider"]] if sort == "provider" else row[sort]
+        return raw.casefold() if isinstance(raw, str) else raw
+
+    known = [row for row in rows if value(row) not in (None, "")]
+    unknown = [row for row in rows if value(row) in (None, "")]
+    rows = sorted(known, key=value, reverse=order == "desc") + unknown
     page = max(1, min(page, (len(rows) + 49) // 50))
+    fields = {"q": q, "provider": provider, "kind": kind, "copies": copies}
+    sort_links = {
+        key: urlencode({**fields, "sort": key, "order": "desc" if key == sort and order == "asc" else "asc"})
+        for key in SORT_COLUMNS
+    }
     return render(
         request, "inventory.html", "Inventory", rows=rows[50 * (page-1):50 * page], total=len(rows),
         page=page, more=page * 50 < len(rows), q=q, provider=provider, kind=kind,
-        filters=urlencode({"q": q, "provider": provider, "kind": kind}),
+        copies=copies, sort=sort, order=order, columns=SORT_COLUMNS, sort_links=sort_links,
+        filters=urlencode({**fields, "sort": sort, "order": order}),
         targets=[key for key in PROVIDERS if ready(request, key)], max_bytes=MAX_BYTES,
     )
 
 
 @app.get("/duplicates", response_class=HTMLResponse)
 def duplicates(request: Request):
-    return render(request, "duplicates.html", "Duplicates", groups=duplicate_groups(visible_rows(request), store(request).keepers()))
+    rows = visible_rows(request)
+    groups = duplicate_groups(rows, store(request).keepers())
+    copies, wasted = duplicate_totals(groups)
+    return render(
+        request, "duplicates.html", "Duplicates", groups=groups, conflicts=name_conflicts(rows),
+        copies=copies, wasted=wasted, preview_types=PREVIEW_TYPES, max_bytes=MAX_BYTES,
+        algorithms={"sha256": "SHA-256", "md5": "MD5", "dropbox": "Dropbox content hash"},
+        keeper_notice=request.session.get("keeper_notice"),
+    )
 
 
 @app.post("/keeper")
-def set_keeper(request: Request, csrf: str = Form(), key: str = Form(), provider: str = Form(), id: str = Form()):
+def set_keeper(
+    request: Request, csrf: str = Form(), key: str = Form(), provider: str = Form(), id: str = Form(),
+    previous_provider: str = Form(), previous_id: str = Form(),
+):
     check_csrf(request, csrf)
-    match = next((g for g in duplicate_groups(visible_rows(request)) if g["key"] == key), None)
-    if not match or not any(row["provider"] == provider and row["id"] == id for row in match["rows"]):
-        raise HTTPException(400, "This match no longer exists.")
-    with store(request).connect() as db:
+    workspace = store(request)
+    with WORK_LOCK, workspace.connect() as db:
+        keepers = workspace.keepers()
+        match = next((g for g in duplicate_groups(visible_rows(request), keepers) if g["key"] == key and g["exact"]), None)
+        selected = next((row for row in match["rows"] if (row["provider"], row["id"]) == (provider, id)), None) if match else None
+        if selected is None:
+            raise HTTPException(400, "This match no longer exists.")
+        previous = match["keeper"]
+        if selected is previous:
+            return RedirectResponse(f"/duplicates#{key}", status_code=303)
+        if (previous["provider"], previous["id"]) != (previous_provider, previous_id):
+            raise HTTPException(409, "The keeper changed. Refresh the group before choosing another.")
         db.execute("REPLACE INTO keepers VALUES (?, ?, ?)", (key, provider, id))
-    return redirect(request, "/duplicates", "Preferred copy saved. No files were removed.")
+    request.session["keeper_notice"] = {
+        "key": key, "selected": [provider, id], "prior": keepers.get(key),
+        "previous_name": previous["name"], "previous_provider": previous["provider"],
+        "new_name": selected["name"], "new_provider": provider,
+    }
+    return RedirectResponse(f"/duplicates#{key}", status_code=303)
+
+
+@app.post("/keeper/undo")
+def undo_keeper(request: Request, csrf: str = Form()):
+    check_csrf(request, csrf)
+    change = request.session.pop("keeper_notice", None)
+    if not change:
+        return RedirectResponse("/duplicates", status_code=303)
+    key = change["key"]
+    with WORK_LOCK, store(request).connect() as db:
+        current = db.execute("SELECT provider, item_id FROM keepers WHERE group_key=?", (key,)).fetchone()
+        if not current or list(current) != change["selected"]:
+            return redirect(request, "/duplicates", "The keeper changed again. Nothing was undone.")
+        if change["prior"]:
+            db.execute("REPLACE INTO keepers VALUES (?, ?, ?)", (key, *change["prior"]))
+        else:
+            db.execute("DELETE FROM keepers WHERE group_key=?", (key,))
+    return RedirectResponse(f"/duplicates#{key}", status_code=303)
 
 
 @app.get("/photos", response_class=HTMLResponse)
@@ -272,7 +348,7 @@ def photos(request: Request):
 def preview(request: Request, provider: str, id: str):
     try:
         item, _ = find_item(store(request), provider, id)
-        if item.mime not in {"image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"}:
+        if item.mime not in PREVIEW_TYPES:
             raise HTTPException(404)
         return Response(connector(request, provider).download(item), media_type=item.mime)
     except (ValueError, httpx.HTTPError, OSError):

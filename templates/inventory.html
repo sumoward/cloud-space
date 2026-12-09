@@ -2,22 +2,30 @@
 {% block content %}
 <section class="page-head"><div><p class="eyebrow">Files</p><h1>Inventory</h1><p>Find files across your providers and copy or move them to a connected destination.</p></div></section>
 <form class="filters card" method="get">
+  <input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="order" value="{{ order }}">
   <label>Search <input type="search" name="q" value="{{ q }}" placeholder="Search by name or path"></label>
   <label>Provider <select name="provider"><option value="">All providers</option>{% for key, label in providers.items() %}<option value="{{ key }}"{% if provider == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
   <label>Type <select name="kind"><option value="">All types</option><option value="media"{% if kind == 'media' %} selected{% endif %}>Photos and videos</option><option value="other"{% if kind == 'other' %} selected{% endif %}>Other files</option></select></label>
+  <label>Copies <select name="copies"><option value="">All items</option><option value="duplicates"{% if copies == 'duplicates' %} selected{% endif %}>Duplicates only</option><option value="unique"{% if copies == 'unique' %} selected{% endif %}>Unique only</option></select></label>
   <button class="primary">Apply filters</button>
 </form>
 <div class="section-head"><h2>{{ total }} {{ 'item' if total == 1 else 'items' }}</h2></div>
 {% if rows %}
 <div class="table-wrap card">
 <table>
-  <thead><tr><th scope="col">File</th><th scope="col">Provider</th><th scope="col">Size</th><th scope="col">Modified</th><th scope="col">Actions</th></tr></thead>
+  <thead><tr>
+    {% for key, label in columns.items() %}
+    <th scope="col"{% if sort == key %} aria-sort="{{ 'ascending' if order == 'asc' else 'descending' }}"{% endif %}><a href="?{{ sort_links[key] }}">{{ label }} <span aria-hidden="true">{{ ('↑' if order == 'asc' else '↓') if sort == key else '↕' }}</span></a></th>
+    {% endfor %}
+    <th scope="col">Copies</th><th scope="col">Actions</th>
+  </tr></thead>
   <tbody>
   {% for row in rows %}
     <tr>
       <td><strong>{{ row.name }}</strong>{% if row.path != row.name %}<small>{{ row.path }}</small>{% endif %}</td>
       <td><span class="badge">{{ providers[row.provider] }}</span></td>
       <td>{{ row.size|bytes }}</td><td>{{ row.modified[:10] or '—' }}</td>
+      <td>{% if row.match %}<a class="badge {{ 'good' if row.match.exact else 'warning' }}" href="/duplicates#{{ row.match.key }}">{{ (row.match.rows|length ~ ' copies') if row.match.exact else 'Possible match' }}</a>{% else %}<span class="badge">Unique</span>{% endif %}</td>
       <td>{% if row.readable and (row.size is none or row.size <= max_bytes) and targets|length > 1 %}
         <details><summary>Transfer</summary>
           <form class="transfer" method="post" action="/transfer">

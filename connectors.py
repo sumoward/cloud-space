@@ -1,7 +1,7 @@
 import hashlib
 import json
 import mimetypes
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
@@ -130,7 +130,14 @@ class Demo(Local):
         item = super()._item(path)
         if self.label == "Google Photos" and not item.mime.startswith(("image/", "video/")):
             raise ValueError("Google Photos only accepts photos and videos.")
+        if self.label == "Dropbox" and item.path.startswith("Metadata only/"):
+            return replace(item, readable=False)
         return item
+
+    def download(self, item: Item) -> bytes:
+        if not item.readable:
+            raise ValueError("This sample file is available as metadata only.")
+        return super().download(item)
 
     def upload(self, name: str, data: bytes, kind: str) -> Item:
         if self.label == "Google Photos" and not kind.startswith(("image/", "video/")):

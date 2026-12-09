@@ -7,7 +7,7 @@
 <section class="grid metrics" aria-label="Storage summary">
   <article class="card"><span>Indexed items</span><strong>{{ total }}</strong><small>Across all providers</small></article>
   <article class="card"><span>Known storage</span><strong>{{ used|bytes }}</strong><small>From files with a known size</small></article>
-  <article class="card"><span>Extra copies</span><strong>{{ copies }}</strong><small>{{ wasted|bytes }} in exact duplicates</small></article>
+  <article class="card"><span>Extra copies</span><strong>{{ copies }}</strong><small>{{ wasted|bytes(true) }} in exact duplicates</small></article>
   <article class="card"><span>Canonical photos</span><strong>{{ photos }}</strong><small>One per exact match</small></article>
 </section>
 <div class="section-head"><div><h2>Storage providers</h2><p>Scan providers to refresh your inventory.</p></div><a href="/settings">Manage connections →</a></div>

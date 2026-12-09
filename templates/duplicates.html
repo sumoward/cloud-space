@@ -1,21 +1,48 @@
 {% extends 'base.html' %}
 {% block content %}
 <section class="page-head"><div><p class="eyebrow">Organization</p><h1>Duplicates</h1><p>Compare exact content matches and possible matches. Picking a keeper never deletes files.</p></div></section>
-<div class="section-head"><h2>{{ groups|length }} match {{ 'group' if groups|length == 1 else 'groups' }}</h2></div>
+<div id="keeper-feedback" class="keeper-feedback" aria-live="polite">
+  {% if keeper_notice %}
+  <div class="notice">
+    <form method="post" action="/keeper/undo"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Undo</button></form>
+    <span>Keeper changed from <strong>{{ keeper_notice.previous_name }}</strong> ({{ providers[keeper_notice.previous_provider] }}) to <strong>{{ keeper_notice.new_name }}</strong> ({{ providers[keeper_notice.new_provider] }}). No files were removed.</span>
+  </div>
+  {% endif %}
+</div>
+<div class="section-head"><div><h2>{{ groups|length }} match {{ 'group' if groups|length == 1 else 'groups' }}</h2><p>{{ copies }} extra {{ 'copy' if copies == 1 else 'copies' }} · {{ wasted|bytes(true) }} in exact duplicates</p></div></div>
 {% for match in groups %}
-<article class="card match">
-  <div class="card-head"><div><span class="badge {{ 'good' if match.exact else 'warning' }}">{{ 'Exact match' if match.exact else 'Possible match' }}</span><h3>{{ match.keeper.name }}</h3></div><small>{{ match.rows|length }} copies · {{ (match.wasted|bytes) ~ ' in extra copies' if match.exact else 'Same name and size only' }}</small></div>
+<article class="card match" id="{{ match.key }}">
+  <div class="card-head"><div><span class="badge {{ 'good' if match.exact else 'warning' }}">{{ 'Exact match' if match.exact else 'Possible match' }}</span><h3>{{ match.rows[0].name }}</h3></div><small>{% if match.exact %}{{ match.rows|length }} copies · {{ match.wasted|bytes(true) }} in extra copies{% elif match.different %}Same name and size, different checksums. Review before treating these as copies.{% else %}Same name and size; content not verified. Review before treating these as copies.{% endif %}</small></div>
+  {% if match.exact %}
+  {% set algorithm, digest = match.key.split(':', 1) %}
+  <details class="checksum"><summary>{{ algorithms.get(algorithm, algorithm) }}: <code title="{{ digest }}">{{ digest[:12] }}…</code></summary><code class="full-checksum">{{ digest }}</code></details>
+  {% endif %}
   <ul class="match-list">
   {% for row in match.rows %}
-    <li><div><strong>{{ row.name }}</strong><small>{{ providers[row.provider] }} · {{ row.path }}</small></div>
-    {% if row is sameas(match.keeper) %}<span class="badge good">Keeper</span>
-    {% else %}
-    <form method="post" action="/keeper">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ match.key }}"><input type="hidden" name="provider" value="{{ row.provider }}"><input type="hidden" name="id" value="{{ row.id }}"><button>Choose keeper</button>
+    <li><div class="match-file">
+      {% if row.readable and row.mime in preview_types and (row.size is none or row.size <= max_bytes) %}
+      <img class="thumbnail" loading="lazy" src="/preview?{{ {'provider': row.provider, 'id': row.id}|urlencode }}" alt="" width="72" height="48">
+      {% endif %}
+      <div><strong>{{ row.name }}</strong><small>{{ providers[row.provider] }} · {{ row.path }} · {{ row.size|bytes(true) }}</small></div>
+    </div>
+    {% if match.exact %}
+    <form method="post" action="/keeper" class="keeper-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ match.key }}"><input type="hidden" name="provider" value="{{ row.provider }}"><input type="hidden" name="id" value="{{ row.id }}">
+      <input type="hidden" name="previous_provider" value="{{ match.keeper.provider }}"><input type="hidden" name="previous_id" value="{{ match.keeper.id }}">
+      <button{% if row is sameas(match.keeper) %} disabled class="good"{% endif %}>{{ 'Keeper' if row is sameas(match.keeper) else 'Choose keeper' }}</button>
     </form>
     {% endif %}</li>
   {% endfor %}
   </ul>
 </article>
 {% else %}<div class="empty card">No duplicates found. Scan more providers to compare files.</div>{% endfor %}
+{% if conflicts %}
+<div class="section-head"><div><h2>Same name, different content</h2><p>These files share a name but have different checksums. They are not counted as duplicates of one another.</p></div></div>
+{% for rows in conflicts %}
+<article class="card match"><h3>{{ rows[0].name }}</h3><ul class="match-list">
+  {% for row in rows %}<li><div><strong>{{ providers[row.provider] }}</strong><small>{{ row.path }} · {{ row.size|bytes(true) }}</small></div></li>{% endfor %}
+</ul></article>
+{% endfor %}
+{% endif %}
+<script src="/static/keepers.js" defer></script>
 {% endblock %}

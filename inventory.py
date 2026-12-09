@@ -87,6 +87,27 @@ def seed_demo(data_dir: Path) -> dict[str, Demo]:
     return {key: Demo(base / key, PROVIDERS[key]) for key in folders}
 
 
+def migrate_demo(data_dir: Path, store, connectors) -> None:
+    marker = data_dir / "demo" / ".duplicate-examples-v2"
+    if marker.exists():
+        return
+    examples = {
+        "drive": {"Examples/Trip notes.txt": b"Depart Monday\n", "Examples/Packing list.txt": b"Camera\nMap\n"},
+        "dropbox": {"Examples/Trip notes.txt": b"Depart next Friday\n", "Metadata only/Packing list.txt": b"Camera\nMap\n"},
+    }
+    for key, files in examples.items():
+        for name, content in files.items():
+            path = connectors[key].root / name
+            path.parent.mkdir(exist_ok=True)
+            try:
+                with path.open("xb") as stream:
+                    stream.write(content)
+            except FileExistsError:
+                continue
+        scan(store, key, connectors[key])
+    marker.touch()
+
+
 class Store:
     def __init__(self, path: Path):
         self.path = path
@@ -245,9 +266,30 @@ def duplicate_groups(rows, keepers=None):
             row["fingerprint"].split(":")[0] for row in candidates if row["fingerprint"]
         }
         has_unknown = any(not row["fingerprint"] for row in candidates)
-        if len(candidates) > 1 and (len(families) > 1 or has_unknown):
-            result.append(group("name:" + hashlib.sha256(repr(key).encode()).hexdigest(), candidates, False, keepers))
+        hashes = {row["fingerprint"] for row in candidates if row["fingerprint"]}
+        if len(candidates) > 1 and (has_unknown or len(hashes) > 1):
+            match = group("name:" + hashlib.sha256(repr(key).encode()).hexdigest(), candidates, False, keepers)
+            match["different"] = len(families) == 1 and len(hashes) > 1
+            result.append(match)
     return result
+
+
+def name_conflicts(rows):
+    by_name = defaultdict(list)
+    for row in rows:
+        if row["fingerprint"]:
+            by_name[row["name"].casefold()].append(row)
+    return [
+        candidates for _, candidates in sorted(by_name.items())
+        if len({row["fingerprint"].split(":", 1)[0] for row in candidates}) == 1
+        and len({row["fingerprint"] for row in candidates}) > 1
+        and len({row["size"] for row in candidates}) > 1
+    ]
+
+
+def duplicate_totals(groups):
+    exact = [group for group in groups if group["exact"]]
+    return sum(len(group["rows"]) - 1 for group in exact), sum(group["wasted"] for group in exact)
 
 
 def group(key, rows, exact, keepers):
