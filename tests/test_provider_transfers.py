@@ -1,6 +1,10 @@
 import json
 
-from connectors import Drive, Dropbox, Item
+from pathlib import Path
+
+from app import run_job
+from connectors import Drive, Dropbox, Item, Photos
+from inventory import Store, seed_demo, transfer
 
 
 def test_dropbox_upload_does_not_reuse_identical_existing_file(monkeypatch):
@@ -33,3 +37,16 @@ def test_drive_restore_untrashes_the_original_file(monkeypatch):
     restored = drive.restore(item, b"x")
     assert restored.id == item.id and restored.path == item.path
     assert calls[-1] == ("PATCH", drive.files + "/original", {"trashed": False})
+
+
+def test_processing_photos_video_keeps_source(tmp_path, monkeypatch):
+    store = Store(tmp_path / "items.db")
+    source = seed_demo(tmp_path)["drive"]
+    item = source.upload("video.mp4", b"video bytes", "video/mp4")
+    photos = Photos("fake")
+    monkeypatch.setattr(photos, "upload", lambda *args: Item("photo", item.name, item.name, None, item.mime))
+    monkeypatch.setattr(photos, "request", lambda *args, **kwargs: {"mediaMetadata": {"video": {"status": "PROCESSING"}}})
+    job = store.new_job("Move", item.name, "drive", "photos")
+    run_job(store, job, lambda: transfer(store, "drive", "photos", source, photos, item, True))
+    assert store.jobs()[0]["status"] == "Processing"
+    assert Path(source.root / item.path).is_file()

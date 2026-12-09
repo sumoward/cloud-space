@@ -22,7 +22,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from connectors import MAX_BYTES, Drive, Dropbox, Item, Local, OAuth, Photos, sha256
+from connectors import MAX_BYTES, Drive, Dropbox, Item, Local, MediaProcessing, OAuth, Photos, sha256
 from inventory import (
     PREFERENCE, PROVIDERS, Store, canonical_photos, duplicate_groups, duplicate_totals, find_item,
     migrate_demo, name_conflicts, png, scan, seed_demo, transfer,
@@ -267,6 +267,8 @@ def run_job(db, job, action):
         db.job_status(job, "Running")
         try:
             detail = action()
+        except MediaProcessing as exc:
+            db.job_status(job, "Processing", str(exc))
         except (ValueError, httpx.HTTPError, OSError) as exc:
             db.job_status(job, "Failed", error_text(exc))
         except Exception:

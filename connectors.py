@@ -12,6 +12,10 @@ import httpx
 MAX_BYTES = 50 * 1024**2
 
 
+class MediaProcessing(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class Item:
     id: str
@@ -363,6 +367,10 @@ class Photos(Remote):
 
     def download(self, item: Item) -> bytes:
         row = self.request("GET", f"{self.library}/mediaItems/{quote(item.id, safe='')}")
+        if item.mime.startswith("video/"):
+            status = row.get("mediaMetadata", {}).get("video", {}).get("status")
+            if status == "PROCESSING" or (not row.get("baseUrl") and status != "FAILED"):
+                raise MediaProcessing("Google Photos is still processing the video. The source was kept; scan Photos later to check the upload.")
         return self.download_media(row["baseUrl"], item.mime)
 
     def download_media(self, base_url: str, kind: str) -> bytes:

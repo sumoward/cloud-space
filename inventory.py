@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 
-from connectors import MAX_BYTES, Connector, Demo, Item, matches_digest, sha256
+from connectors import MAX_BYTES, Connector, Demo, Item, MediaProcessing, matches_digest, sha256
 
 PROVIDERS = {
     "drive": "Google Drive", "photos": "Google Photos", "dropbox": "Dropbox", "local": "Local folder",
@@ -341,6 +341,8 @@ def transfer(store: Store, source, destination, src, dst, item: Item, move: bool
         store.upsert(db, destination, created, created.digest)
     try:
         copied = dst.download(created)
+    except MediaProcessing:
+        raise
     except Exception as exc:
         raise ValueError("The destination copy could not be verified. Source kept; check the destination.") from exc
     if sha256(copied) != fingerprint:
