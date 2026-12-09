@@ -242,8 +242,14 @@ class Drive(Remote):
         return self._upload(name, data, kind)
 
     def restore(self, item: Item, data: bytes) -> Item:
-        current = self.request("GET", f"{self.files}/{quote(item.id, safe='')}", params={"fields": "parents,trashed"})
-        if not current["trashed"]:
+        url = f"{self.files}/{quote(item.id, safe='')}"
+        try:
+            current = self.request("GET", url, params={"fields": "parents,trashed,md5Checksum"})
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            current = {}
+        if current and not current["trashed"]:
             raise ValueError("The original Drive file is no longer in the trash.")
         parent = item.parent or next(iter(current.get("parents", [])), "")
         if not parent:
@@ -254,6 +260,17 @@ class Drive(Remote):
         })
         if existing.get("files"):
             raise ValueError("The original Drive path is occupied. No file was replaced.")
+        if current:
+            checksum = current.get("md5Checksum")
+            if checksum and not matches_digest(data, f"md5:{checksum}"):
+                raise ValueError("The original Drive file changed in Trash.")
+            try:
+                restored = self.request("PATCH", url, params={"fields": self.fields}, json={"trashed": False})
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code not in (403, 404):
+                    raise
+            else:
+                return self._item(restored, item.path)
         return replace(self._upload(item.name, data, item.mime, parent), path=item.path)
 
     def _upload(self, name: str, data: bytes, kind: str, parent: str = "") -> Item:
