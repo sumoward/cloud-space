@@ -3,6 +3,7 @@ import re
 
 import pytest
 from fastapi.testclient import TestClient
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 import app as cloud
 from connectors import MAX_BYTES
@@ -321,6 +322,19 @@ def test_owner_password_requires_https_or_direct_loopback(client, monkeypatch):
         assert response.status_code == 403 and "HTTPS required" in response.text
         assert "www-authenticate" not in response.headers
         assert remote.get("https://testserver/inventory", auth=auth).status_code == 200
+
+
+def test_owner_password_behind_trusted_https_proxy(client, monkeypatch):
+    monkeypatch.setattr(cloud, "ACCESS_PASSWORD", "example")
+    auth = ("cloudspace", "example")
+    proxy = "192.0.2.10"
+    headers = {"X-Forwarded-Proto": "https", "X-Forwarded-For": "198.51.100.20"}
+    proxied_app = ProxyHeadersMiddleware(cloud.app, trusted_hosts=proxy)
+    proxied = TestClient(proxied_app, client=(proxy, 1234))
+    untrusted = TestClient(proxied_app, client=("192.0.2.11", 1234))
+    assert proxied.get("/inventory", headers=headers, auth=auth).status_code == 200
+    assert proxied.get("/inventory", headers={**headers, "X-Forwarded-Proto": "http"}, auth=auth).status_code == 403
+    assert untrusted.get("/inventory", headers=headers, auth=auth).status_code == 403
 
 
 def test_html_errors(client, monkeypatch):

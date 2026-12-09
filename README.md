@@ -20,6 +20,8 @@ Use a **separate** `CLOUDSPACE_DATA_DIR` for a connected workspace. The default 
 
 Set `CLOUDSPACE_PASSWORD` before enabling any connector. The browser sign-in username is `cloudspace`; use a strong random password and HTTPS for any non-local workspace. The owner account manages the workspace; guests use separate read-only links. Configure proxy access logs to omit OAuth callback query strings and redact the token segment of `/share/…` URLs.
 
+If a reverse proxy terminates HTTPS, configure Uvicorn to trust that proxy's source address. For example, if the proxy connects from `192.0.2.10`, add `--proxy-headers --forwarded-allow-ips=192.0.2.10` to the launch command above. Replace the example with your actual proxy address; do not use `*`. The proxy must overwrite `X-Forwarded-Proto` with the original connection's scheme and sanitize `X-Forwarded-For`. Restrict access to the Uvicorn listener to the proxy. Without explicit configuration, Uvicorn normally trusts only loopback, so owner sign-in through a non-loopback HTTPS proxy returns “HTTPS required.”
+
 | Provider | Environment and authorization |
 | --- | --- |
 | Google Drive | Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from a Google Web application OAuth client. Enable the Drive API and register `/oauth/drive/callback` on the app’s HTTPS origin. Google requests full Drive access for inventory, uploads and moving files to trash. |
