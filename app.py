@@ -627,7 +627,7 @@ def transfer_error(item, source, destination, move, demo):
     if item["size"] is not None and item["size"] > MAX_BYTES:
         return f"Too large to transfer (over {MAX_BYTES // 1024**2} MiB)."
     if not item["readable"]:
-        return "This file is inventory only."
+        return item.get("unreadable_reason") or "This file is inventory only."
     if destination == "photos" and not item["mime"].startswith(("image/", "video/")):
         return "Google Photos accepts photos and videos only."
     if move and source == "photos" and not demo:

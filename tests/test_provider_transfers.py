@@ -50,3 +50,12 @@ def test_processing_photos_video_keeps_source(tmp_path, monkeypatch):
     run_job(store, job, lambda: transfer(store, "drive", "photos", source, photos, item, True))
     assert store.jobs()[0]["status"] == "Processing"
     assert Path(source.root / item.path).is_file()
+
+
+def test_dropbox_export_only_files_are_not_transferable():
+    item = Dropbox._item({
+        "id": "id:paper", "name": "notes.paper", "path_display": "/notes.paper",
+        "size": 0, "rev": "paper", "is_downloadable": False,
+    })
+    assert not item.readable
+    assert "Export only" in item.unreadable_reason

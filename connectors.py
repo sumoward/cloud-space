@@ -28,6 +28,7 @@ class Item:
     revision: str = ""
     readable: bool = True
     parent: str = ""
+    unreadable_reason: str = ""
 
 
 def sha256(data: bytes) -> str:
@@ -309,10 +310,12 @@ class Dropbox(Remote):
     @staticmethod
     def _item(row: dict) -> Item:
         checksum = row.get("content_hash")
+        readable = row.get("is_downloadable", True)
         return Item(
             row["id"], row["name"], row["path_display"], row["size"], mime(row["name"]),
             row.get("server_modified", ""), f"dropbox:{checksum}" if checksum else "",
-            row["rev"],
+            row["rev"], readable,
+            unreadable_reason="" if readable else "Export only; direct transfer is not supported.",
         )
 
     def list_items(self) -> Iterable[Item]:

@@ -66,7 +66,7 @@
           </form>
         </details>
       {% elif row.size is not none and row.size > max_bytes %}<small>Too large to transfer (over {{ max_bytes // 1048576 }} MiB)</small>
-      {% elif not row.readable %}<small>Inventory only</small>{% else %}—{% endif %}</td>
+      {% elif not row.readable %}<small>{{ row.unreadable_reason or 'Inventory only' }}</small>{% else %}—{% endif %}</td>
       {% endif %}
     </tr>
   {% endfor %}
