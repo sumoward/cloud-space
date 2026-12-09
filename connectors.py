@@ -315,7 +315,7 @@ class Dropbox(Remote):
 
     def _upload(self, path: str, data: bytes, autorename: bool) -> Item:
         return self._item(self.request("POST", f"{self.content}/upload", headers={
-            "Dropbox-API-Arg": json.dumps({"path": path, "mode": "add", "autorename": autorename, "strict_conflict": not autorename}),
+            "Dropbox-API-Arg": json.dumps({"path": path, "mode": "add", "autorename": autorename, "strict_conflict": True}),
             "Content-Type": "application/octet-stream",
         }, content=data))
 
