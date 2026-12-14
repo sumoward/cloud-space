@@ -49,3 +49,12 @@ Use **Share → Create read-only link**. Links show the live Overview, Inventory
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest
 ```
+
+## Documentation and wiki
+
+- Wiki (seed pages in [`wiki/`](wiki/), to be published to the GitHub wiki): [Home](https://github.com/sumoward/cloud-space/wiki), [Architecture](https://github.com/sumoward/cloud-space/wiki/Architecture), [Setup and Build](https://github.com/sumoward/cloud-space/wiki/Setup-and-Build), [Usage and FAQ](https://github.com/sumoward/cloud-space/wiki/Usage-and-FAQ), [AI Lessons Learned](https://github.com/sumoward/cloud-space/wiki/AI-Lessons-Learned)
+- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · Security: [SECURITY.md](SECURITY.md) · Code of conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).
